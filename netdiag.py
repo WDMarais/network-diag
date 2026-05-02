@@ -11,10 +11,13 @@ import argparse
 import dataclasses
 import json
 import os
+import pathlib
 import sys
 import time
 
 from netdiag import diagnose
+
+_GLOSSARY = pathlib.Path(__file__).parent / "docs" / "glossary.md"
 
 
 def _json_default(obj):
@@ -54,7 +57,15 @@ def main() -> None:
         "--json", action="store_true",
         help="emit a single JSON object instead of formatted output",
     )
+    ap.add_argument(
+        "--glossary", action="store_true",
+        help="print networking term definitions and exit",
+    )
     args = ap.parse_args()
+
+    if args.glossary:
+        print(_GLOSSARY.read_text())
+        sys.exit(0)
 
     if args.watch:
         if args.json:

@@ -1,5 +1,5 @@
 import unittest
-from netdiag.checks import _parse_windows_ping, _parse_linux_ping, _parse_nslookup
+from netdiag.checks import _parse_windows_ping, _parse_linux_ping, _parse_nslookup, _parse_tracert, _parse_traceroute
 
 # ── Windows ping fixtures ─────────────────────────────────────────────────────
 
@@ -196,6 +196,108 @@ class TestNslookup(unittest.TestCase):
     def test_empty_input_warns(self):
         r = _parse_nslookup("google.com", "")
         self.assertFalse(r.resolved)
+        self.assertTrue(len(r.warnings) > 0)
+
+
+# ── Traceroute fixtures ───────────────────────────────────────────────────────
+
+# AP alive (hop 1), upstream router dead (hop 2) — the TP-Link scenario
+WIN_TRACE_UPSTREAM_DEAD = """\
+Tracing route to 8.8.8.8 over a maximum of 15 hops:
+
+  1     2 ms     3 ms     2 ms  192.168.0.1
+  2     *        *        *     Request timed out.
+  3     *        *        *     Request timed out.
+
+Trace complete.
+"""
+
+WIN_TRACE_OK = """\
+Tracing route to 8.8.8.8 over a maximum of 15 hops:
+
+  1     2 ms     2 ms     2 ms  192.168.0.1
+  2    10 ms    11 ms    10 ms  196.20.1.1
+  3    32 ms    31 ms    33 ms  8.8.8.8
+
+Trace complete.
+"""
+
+NIX_TRACE_UPSTREAM_DEAD = """\
+traceroute to 8.8.8.8 (8.8.8.8), 15 hops max, 60 byte packets
+ 1  192.168.0.1  2.345 ms  2.123 ms  2.456 ms
+ 2  * * *
+ 3  * * *
+"""
+
+NIX_TRACE_OK = """\
+traceroute to 8.8.8.8 (8.8.8.8), 15 hops max, 60 byte packets
+ 1  192.168.0.1  2.3 ms  2.1 ms  2.4 ms
+ 2  196.20.1.1  10.1 ms  10.3 ms  10.2 ms
+ 3  8.8.8.8  32.5 ms  31.9 ms  33.1 ms
+"""
+
+
+class TestTracert(unittest.TestCase):
+
+    def test_hop_count(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(len(r.hops), 3)
+
+    def test_first_hop_ip(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(r.hops[0].ip, "192.168.0.1")
+
+    def test_first_hop_not_timed_out(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertFalse(r.hops[0].timed_out)
+
+    def test_second_hop_timed_out(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertTrue(r.hops[1].timed_out)
+
+    def test_first_unreachable_is_hop_2(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(r.first_unreachable(), 2)
+
+    def test_last_reachable_ip(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(r.last_reachable_ip(), "192.168.0.1")
+
+    def test_full_trace_no_timeouts(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_OK)
+        self.assertIsNone(r.first_unreachable())
+        self.assertEqual(r.last_reachable_ip(), "8.8.8.8")
+
+    def test_latency_averaged(self):
+        r = _parse_tracert("8.8.8.8", WIN_TRACE_OK)
+        self.assertAlmostEqual(r.hops[0].avg_ms, 2.0)
+
+    def test_empty_input_warns(self):
+        r = _parse_tracert("8.8.8.8", "")
+        self.assertTrue(len(r.warnings) > 0)
+
+
+class TestTraceroute(unittest.TestCase):
+
+    def test_second_hop_timed_out(self):
+        r = _parse_traceroute("8.8.8.8", NIX_TRACE_UPSTREAM_DEAD)
+        self.assertTrue(r.hops[1].timed_out)
+
+    def test_first_unreachable_is_hop_2(self):
+        r = _parse_traceroute("8.8.8.8", NIX_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(r.first_unreachable(), 2)
+
+    def test_last_reachable_ip(self):
+        r = _parse_traceroute("8.8.8.8", NIX_TRACE_UPSTREAM_DEAD)
+        self.assertEqual(r.last_reachable_ip(), "192.168.0.1")
+
+    def test_full_trace_reaches_destination(self):
+        r = _parse_traceroute("8.8.8.8", NIX_TRACE_OK)
+        self.assertIsNone(r.first_unreachable())
+        self.assertEqual(r.last_reachable_ip(), "8.8.8.8")
+
+    def test_empty_input_warns(self):
+        r = _parse_traceroute("8.8.8.8", "")
         self.assertTrue(len(r.warnings) > 0)
 
 

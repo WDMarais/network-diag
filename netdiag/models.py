@@ -92,3 +92,32 @@ class DnsResult:
     resolved: bool = False
     address: Optional[str] = None
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Hop:
+    number: int
+    ip: Optional[str] = None       # None means timed out (* * *)
+    avg_ms: Optional[float] = None
+    timed_out: bool = False
+
+
+@dataclass
+class TraceResult:
+    host: str
+    hops: list[Hop] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def first_unreachable(self) -> Optional[int]:
+        """Return the hop number where the path first goes dark, or None."""
+        for hop in self.hops:
+            if hop.timed_out:
+                return hop.number
+        return None
+
+    def last_reachable_ip(self) -> Optional[str]:
+        """Return the IP of the last hop that actually responded."""
+        for hop in reversed(self.hops):
+            if hop.ip:
+                return hop.ip
+        return None

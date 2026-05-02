@@ -11,7 +11,7 @@ nslookup output is consistent across platforms so one parser handles both.
 
 import re
 from netdiag import detect
-from netdiag.models import PingResult, DnsResult
+from netdiag.models import PingResult, DnsResult, TraceResult, Hop
 
 
 # ── Ping ─────────────────────────────────────────────────────────────────────
@@ -148,5 +148,111 @@ def _parse_nslookup(host: str, raw: str) -> DnsResult:
             result.warnings.append("DNS server failed to respond")
         else:
             result.warnings.append(f"could not resolve {host}")
+
+    return result
+
+
+# ── Traceroute ────────────────────────────────────────────────────────────────
+
+def trace_route(host: str, max_hops: int = 15) -> TraceResult:
+    """
+    Trace the path to host, returning each hop as a structured result.
+
+    Slower than ping — only called when gateway is reachable but internet
+    is not, to pinpoint which upstream device is the failure point.
+    """
+    if detect.IS_WINDOWS_STACK:
+        raw = detect.run(
+            cmd_windows=["tracert.exe", "-d", "-h", str(max_hops), host],
+            cmd_linux=[],
+            timeout=max_hops * 6 + 5,
+        )
+        return _parse_tracert(host, raw)
+    else:
+        raw = detect.run(
+            cmd_windows=[],
+            cmd_linux=["traceroute", "-n", "-m", str(max_hops), host],
+            timeout=max_hops * 6 + 5,
+        )
+        return _parse_traceroute(host, raw)
+
+
+def _parse_tracert(host: str, raw: str) -> TraceResult:
+    """
+    Parse Windows tracert -d output.
+
+    Normal hop:  '  1     2 ms     3 ms     2 ms  192.168.0.1'
+    Timeout hop: '  2     *        *        *     Request timed out.'
+    """
+    result = TraceResult(host=host)
+
+    if not raw.strip():
+        result.warnings.append(f"tracert produced no output for {host}")
+        return result
+
+    for line in raw.splitlines():
+        # Match hop number at start of line
+        m = re.match(r'^\s*(\d+)\s+', line)
+        if not m:
+            continue
+
+        hop_num = int(m.group(1))
+
+        if "timed out" in line.lower() or re.match(r'^\s*\d+\s+\*\s+\*\s+\*', line):
+            result.hops.append(Hop(number=hop_num, timed_out=True))
+            continue
+
+        ip_match = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+        ms_matches = re.findall(r'(\d+)\s*ms', line)
+        avg = sum(int(x) for x in ms_matches) / len(ms_matches) if ms_matches else None
+
+        result.hops.append(Hop(
+            number=hop_num,
+            ip=ip_match.group(1) if ip_match else None,
+            avg_ms=avg,
+        ))
+
+    if not result.hops:
+        result.warnings.append("no hops parsed from tracert output")
+
+    return result
+
+
+def _parse_traceroute(host: str, raw: str) -> TraceResult:
+    """
+    Parse Linux traceroute -n output.
+
+    Normal hop:  ' 1  192.168.0.1  2.345 ms  2.123 ms  2.456 ms'
+    Timeout hop: ' 2  * * *'
+    """
+    result = TraceResult(host=host)
+
+    if not raw.strip():
+        result.warnings.append(f"traceroute produced no output for {host}")
+        return result
+
+    for line in raw.splitlines():
+        m = re.match(r'^\s*(\d+)\s+', line)
+        if not m:
+            continue
+
+        hop_num = int(m.group(1))
+
+        if re.match(r'^\s*\d+\s+(\*\s*)+$', line.strip()):
+            result.hops.append(Hop(number=hop_num, timed_out=True))
+            continue
+
+        ip_match = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+        ms_matches = re.findall(r'([\d.]+)\s*ms', line)
+        avg = sum(float(x) for x in ms_matches) / len(ms_matches) if ms_matches else None
+
+        result.hops.append(Hop(
+            number=hop_num,
+            ip=ip_match.group(1) if ip_match else None,
+            avg_ms=avg,
+        ))
+
+    if not result.hops:
+        result.warnings.append("no hops parsed from traceroute output")
 
     return result

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""
+netdiag — offline-first network diagnostic tool
+
+Exit codes:
+  0  connected or degraded (internet reachable)
+  1  offline (useful for scripting: netdiag.py --fast || notify "network down")
+"""
+
+import argparse
+import dataclasses
+import json
+import os
+import sys
+import time
+
+from netdiag import diagnose
+
+
+def _json_default(obj):
+    """Fallback serialiser for types dataclasses.asdict() can't handle."""
+    return str(obj)
+
+
+def _run_once(args) -> int:
+    report = diagnose.run(skip_scan=args.no_scan, fast=args.fast)
+
+    if args.json:
+        print(json.dumps(dataclasses.asdict(report), default=_json_default))
+    else:
+        diagnose.render(report)
+
+    return 0 if report.status in ("connected", "degraded") else 1
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument(
+        "--watch", "-w", type=int, metavar="SECONDS",
+        help="re-run every N seconds (Ctrl-C to stop)",
+    )
+    ap.add_argument(
+        "--no-scan", action="store_true",
+        help="skip visible-networks scan (faster)",
+    )
+    ap.add_argument(
+        "--fast", action="store_true",
+        help="fewer ping packets — quicker but less accurate loss measurement",
+    )
+    ap.add_argument(
+        "--json", action="store_true",
+        help="emit a single JSON object instead of formatted output",
+    )
+    args = ap.parse_args()
+
+    if args.watch:
+        if args.json:
+            ap.error("--watch and --json cannot be combined")
+        try:
+            while True:
+                if sys.stdout.isatty():
+                    os.system("clear")
+                exit_code = _run_once(args)
+                print(f"  refreshing every {args.watch}s — Ctrl-C to stop\n")
+                time.sleep(args.watch)
+        except KeyboardInterrupt:
+            print("\n  stopped.")
+            sys.exit(0)
+    else:
+        sys.exit(_run_once(args))
+
+
+if __name__ == "__main__":
+    main()

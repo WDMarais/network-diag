@@ -1,0 +1,94 @@
+"""
+Shared dataclasses for all diagnostic results.
+
+Every result type carries a warnings list for anomalies the caller
+should know about (unexpected output, skipped entries, etc.).
+This keeps anomalies in the data rather than a logging side-channel,
+so the display layer and --json output both see the full picture.
+"""
+
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+@dataclass
+class Adapter:
+    name: str
+    description: str = ""
+    ip: Optional[str] = None
+    gateway: Optional[str] = None
+    dns: list[str] = field(default_factory=list)
+    dhcp: bool = True
+    connected: bool = False
+
+    def is_apipa(self) -> bool:
+        """169.254.x.x means DHCP failed — self-assigned address, no router contact."""
+        return self.ip is not None and self.ip.startswith("169.254.")
+
+
+@dataclass
+class AdaptersResult:
+    adapters: list[Adapter] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class WifiIface:
+    ssid: Optional[str] = None
+    bssid: Optional[str] = None
+    signal_pct: Optional[int] = None
+    rssi: Optional[int] = None
+    band: Optional[str] = None
+    channel: Optional[int] = None
+    rx_mbps: Optional[float] = None
+    connected: bool = False
+
+
+@dataclass
+class WifiIfaceResult:
+    iface: Optional[WifiIface] = None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BssidInfo:
+    mac: str
+    signal_pct: Optional[int] = None
+    band: Optional[str] = None
+    channel: Optional[int] = None
+    stations: Optional[int] = None
+
+
+@dataclass
+class Network:
+    ssid: str
+    bssids: list[BssidInfo] = field(default_factory=list)
+
+    def best_signal(self) -> Optional[int]:
+        signals = [b.signal_pct for b in self.bssids if b.signal_pct is not None]
+        return max(signals) if signals else None
+
+
+@dataclass
+class NetworksResult:
+    networks: list[Network] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class PingResult:
+    host: str
+    sent: int = 0
+    received: int = 0
+    loss_pct: float = 100.0
+    avg_ms: Optional[float] = None
+    reachable: bool = False
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DnsResult:
+    host: str
+    resolved: bool = False
+    address: Optional[str] = None
+    warnings: list[str] = field(default_factory=list)

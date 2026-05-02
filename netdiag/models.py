@@ -87,6 +87,14 @@ class PingResult:
 
 
 @dataclass
+class Guidance:
+    title: str
+    diagnosis: str
+    steps: list[str]
+    blockers: list[str] = field(default_factory=list)
+
+
+@dataclass
 class DnsResult:
     host: str
     resolved: bool = False
@@ -121,3 +129,23 @@ class TraceResult:
             if hop.ip:
                 return hop.ip
         return None
+
+
+@dataclass
+class DiagnosticReport:
+    timestamp: str
+    platform: str
+    status: str                          # "connected" | "degraded" | "offline"
+    failure_layer: Optional[str]         # "link" | "gateway" | "internet" | "dns" | None
+
+    adapters: AdaptersResult
+    wifi: WifiIfaceResult
+    networks: Optional[NetworksResult]   # None when --no-scan
+
+    gateway_ping: Optional[PingResult]
+    internet_ping: Optional[PingResult]
+    dns: Optional[DnsResult]
+    trace: Optional[TraceResult]         # only populated when internet is unreachable
+
+    guidance: Optional[Guidance]
+    warnings: list[str] = field(default_factory=list)

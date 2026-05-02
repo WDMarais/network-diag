@@ -10,17 +10,8 @@ The key design principle: steps that require internet to follow (e.g.
 do offline — so the offline-useful steps stay visible and uncluttered.
 """
 
-from dataclasses import dataclass, field
 from typing import Optional
-from netdiag.models import TraceResult
-
-
-@dataclass
-class Guidance:
-    title: str
-    diagnosis: str
-    steps: list[str]
-    blockers: list[str] = field(default_factory=list)
+from netdiag.models import TraceResult, Guidance
 
 
 # ── Guidance functions ────────────────────────────────────────────────────────

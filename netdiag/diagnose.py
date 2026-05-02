@@ -1,0 +1,300 @@
+"""
+Orchestration layer — runs all checks in order, stops at the first failure,
+and assembles a DiagnosticReport.
+
+Also owns render(): formats a report for human terminal output.
+The CLI calls run() then either render() or json.dumps(dataclasses.asdict(report)).
+
+Check order mirrors the network layer stack:
+  link (IP) → gateway → internet → DNS
+Fixing a lower layer often makes higher-layer failures disappear,
+so there is no point running DNS checks when the gateway is unreachable.
+"""
+
+import dataclasses
+from datetime import datetime
+from typing import Optional
+
+from netdiag import detect, checks, steps
+from netdiag import display as d
+from netdiag.models import (
+    Adapter, AdaptersResult, WifiIfaceResult, NetworksResult,
+    PingResult, DnsResult, TraceResult, DiagnosticReport,
+)
+from netdiag.parsers import adapters as adapters_parser
+from netdiag.parsers import wifi as wifi_parser
+
+
+# ── Thresholds ────────────────────────────────────────────────────────────────
+
+_SIGNAL_WARN    = 40    # % below this → degraded
+_GW_LOSS_WARN   = 15    # % above this → degraded
+_LATENCY_WARN   = 150   # ms above this → degraded
+
+
+# ── run() ─────────────────────────────────────────────────────────────────────
+
+def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
+    ping_count = 4 if fast else 6
+    timestamp  = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    warnings   = []
+
+    # ── Gather passive data ──
+    adapters_result = adapters_parser.get()
+    wifi_result     = wifi_parser.get_interface()
+    networks_result = wifi_parser.get_networks() if not skip_scan else None
+
+    warnings.extend(adapters_result.warnings)
+    warnings.extend(wifi_result.warnings)
+    if networks_result:
+        warnings.extend(networks_result.warnings)
+
+    primary = _primary_adapter(adapters_result)
+
+    def _report(status, layer, guidance, **kwargs):
+        return DiagnosticReport(
+            timestamp=timestamp,
+            platform=detect.PLATFORM,
+            status=status,
+            failure_layer=layer,
+            adapters=adapters_result,
+            wifi=wifi_result,
+            networks=networks_result,
+            gateway_ping=kwargs.get("gateway_ping"),
+            internet_ping=kwargs.get("internet_ping"),
+            dns=kwargs.get("dns"),
+            trace=kwargs.get("trace"),
+            guidance=guidance,
+            warnings=warnings,
+        )
+
+    # ── Layer 1: link / IP ──
+    if primary is None or not primary.connected:
+        return _report("offline", "link", steps.for_no_adapter())
+
+    if not primary.ip or primary.is_apipa():
+        return _report("offline", "link", steps.for_no_ip())
+
+    # ── Layer 2: gateway ──
+    if not primary.gateway:
+        return _report("offline", "gateway", steps.for_gateway_unreachable())
+
+    gw = checks.ping_host(primary.gateway, count=ping_count)
+    warnings.extend(gw.warnings)
+
+    if not gw.reachable:
+        return _report("offline", "gateway", steps.for_gateway_unreachable(),
+                       gateway_ping=gw)
+
+    # ── Layer 3: internet ──
+    inet = checks.ping_host("8.8.8.8", count=ping_count)
+    warnings.extend(inet.warnings)
+
+    if not inet.reachable:
+        trace = checks.trace_route("8.8.8.8")
+        warnings.extend(trace.warnings)
+        guidance = steps.for_internet_unreachable(
+            trace=trace, gateway_ip=primary.gateway
+        )
+        return _report("offline", "internet", guidance,
+                       gateway_ping=gw, internet_ping=inet, trace=trace)
+
+    # ── Layer 4: DNS ──
+    dns = checks.check_dns("google.com")
+    warnings.extend(dns.warnings)
+
+    if not dns.resolved:
+        return _report("offline", "dns", steps.for_dns_failed(),
+                       gateway_ping=gw, internet_ping=inet, dns=dns)
+
+    # ── Connected — assess quality ──
+    iface      = wifi_result.iface
+    signal_pct = iface.signal_pct if iface else None
+    loss_pct   = gw.loss_pct
+    avg_ms     = inet.avg_ms
+
+    degraded = (
+        (signal_pct is not None and signal_pct < _SIGNAL_WARN) or
+        loss_pct > _GW_LOSS_WARN or
+        (avg_ms is not None and avg_ms > _LATENCY_WARN)
+    )
+
+    status   = "degraded" if degraded else "connected"
+    guidance = steps.for_degraded(loss_pct, signal_pct, avg_ms) if degraded else None
+
+    return _report(status, None, guidance,
+                   gateway_ping=gw, internet_ping=inet, dns=dns)
+
+
+# ── render() ─────────────────────────────────────────────────────────────────
+
+def render(report: DiagnosticReport) -> None:
+    """Print a formatted diagnostic report to stdout."""
+
+    print(f"\n{d.bar()}")
+    print(f"  {d.bold('NETWORK DIAGNOSTIC')}  {d.dim(report.timestamp)}")
+    print(f"{d.bar()}\n")
+
+    _render_adapters(report)
+    _render_wifi(report)
+    if report.networks:
+        _render_networks(report)
+    _render_connectivity(report)
+    _render_footer(report)
+
+
+def _render_adapters(report: DiagnosticReport) -> None:
+    print(d.bold("ADAPTERS"))
+    for adapter in report.adapters.adapters:
+        _VPN = ("NordLynx", "OpenVPN", "Wintun", "TAP-Nord")
+        _VIRTUAL = ("vEthernet", "Local Area Connection", "Bluetooth")
+        is_vpn     = any(x in adapter.name for x in _VPN)
+        is_virtual = any(x in adapter.name for x in _VIRTUAL)
+
+        if is_virtual:
+            continue
+        elif not adapter.connected:
+            if is_vpn:
+                continue
+            disconnected = d.dim("disconnected")
+            print(f"  {d.err(f'{adapter.name:<34} {disconnected}')}")
+        elif is_vpn:
+            if adapter.gateway:
+                print(f"  {d.ok(f'{adapter.name:<34} {adapter.ip}  gw {adapter.gateway}')}")
+            else:
+                print(f"  {d.warn(f'{adapter.name:<34} {adapter.ip}  (tunnel not active)')}")
+        else:
+            gw = f"  gw {adapter.gateway}" if adapter.gateway else ""
+            if adapter.is_apipa():
+                print(f"  {d.warn(f'{adapter.name:<34} {adapter.ip} (APIPA — DHCP failed)')}")
+            else:
+                print(f"  {d.ok(f'{adapter.name:<34} {adapter.ip}{gw}')}")
+    print()
+
+
+def _render_wifi(report: DiagnosticReport) -> None:
+    iface = report.wifi.iface
+    if not iface:
+        return
+    print(d.bold("WI-FI"))
+    sig  = d.signal(iface.signal_pct)
+    rssi = d.rssi(iface.rssi)
+    band = iface.band or "?"
+    ch   = f"  ch {iface.channel}" if iface.channel else ""
+    rx   = f"  rx {iface.rx_mbps:.0f} Mbps" if iface.rx_mbps else ""
+    print(f"  Connected: {d.bold(iface.ssid)}  {sig}{rssi}")
+    print(f"  {d.dim(f'{band}{ch}{rx}  {iface.bssid}')}")
+    print()
+
+
+def _render_networks(report: DiagnosticReport) -> None:
+    networks = report.networks.networks
+    connected_ssid = report.wifi.iface.ssid if report.wifi.iface else None
+    print(d.bold(f"VISIBLE NETWORKS  {d.dim(f'({len(networks)} found)')}"))
+
+    for net in sorted(networks, key=lambda n: n.best_signal() or 0, reverse=True):
+        marker = f"\033[96m→\033[0m" if net.ssid == connected_ssid else " "
+        best   = max(net.bssids, key=lambda b: b.signal_pct or 0) if net.bssids else None
+        sig    = d.signal(best.signal_pct) if best else d.dim("?")
+        band   = best.band or "?" if best else "?"
+        ch     = f"ch {best.channel}" if best and best.channel else ""
+        sta    = f"  {best.stations} clients" if best and best.stations is not None else ""
+        extra  = f"  +{len(net.bssids)-1} BSSID" if len(net.bssids) > 1 else ""
+        ssid   = net.ssid if net.ssid else d.dim("(hidden)")
+        print(f"  {marker} {ssid:<28} {sig:<20} {d.dim(f'{band}  {ch}{sta}{extra}')}")
+    print()
+
+
+def _render_connectivity(report: DiagnosticReport) -> None:
+    print(d.bold("CONNECTIVITY"))
+
+    # IP
+    primary = _primary_adapter(report.adapters)
+    if primary and primary.ip:
+        fn = d.warn if primary.is_apipa() else d.ok
+        print(f"  {fn(f'IP address      {primary.ip}')}")
+    else:
+        print(f"  {d.err('IP address      none')}")
+
+    # Gateway
+    gw = report.gateway_ping
+    if gw:
+        line = f"Gateway {gw.host}  {d.loss(gw.loss_pct)}  {d.latency(gw.avg_ms)}"
+        print(f"  {d.warn(line) if gw.loss_pct > _GW_LOSS_WARN else d.ok(line)}")
+    elif report.failure_layer in ("gateway", "link"):
+        print(f"  {d.err(f'Gateway         unreachable')}")
+
+    # Internet
+    inet = report.internet_ping
+    if inet:
+        line = f"Internet (8.8.8.8)  {d.loss(inet.loss_pct)}  {d.latency(inet.avg_ms)}"
+        print(f"  {d.warn(line) if inet.loss_pct > 10 else d.ok(line)}")
+    elif report.failure_layer == "internet":
+        print(f"  {d.err('Internet (8.8.8.8)  unreachable')}")
+
+    # Trace summary (only when it ran)
+    if report.trace and report.trace.hops:
+        dead = report.trace.first_unreachable()
+        last = report.trace.last_reachable_ip()
+        if dead:
+            print(f"  {d.warn(f'Traceroute      path dies at hop {dead}  (last alive: {last})')}")
+
+    # DNS
+    dns = report.dns
+    if dns and dns.resolved:
+        print(f"  {d.ok(f'DNS             {dns.host} → {dns.address}')}")
+    elif report.failure_layer == "dns":
+        print(f"  {d.err(f'DNS             failed to resolve {report.dns.host}')}")
+
+    print()
+
+
+def _render_footer(report: DiagnosticReport) -> None:
+    print(d.bar())
+
+    status_str = {
+        "connected": f"\033[92mCONNECTED\033[0m",
+        "degraded":  f"\033[93mCONNECTED — degraded\033[0m",
+        "offline":   f"\033[91mOFFLINE\033[0m",
+    }.get(report.status, report.status)
+
+    iface = report.wifi.iface
+    via   = f"  via {d.bold(iface.ssid)}" if iface and iface.ssid else ""
+    print(f"  Status: {status_str}{via}")
+
+    if report.guidance:
+        g = report.guidance
+        print()
+        print(f"  {d.bold(g.title)}")
+        print(f"  {g.diagnosis}")
+        if g.steps:
+            print()
+            for i, step in enumerate(g.steps, 1):
+                print(f"  {d.dim(str(i) + '.')} {step}")
+        if g.blockers:
+            print()
+            for blocker in g.blockers:
+                print(f"  {d.warn(blocker)}")
+
+    if report.warnings:
+        print()
+        for w in report.warnings:
+            print(f"  {d.dim('note: ' + w)}")
+
+    print(d.bar())
+    print()
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _primary_adapter(adapters_result: AdaptersResult) -> Optional[Adapter]:
+    """WiFi preferred over ethernet; ignore virtual/VPN adapters."""
+    _VIRTUAL = ("vEthernet", "Local Area Connection", "Bluetooth",
+                 "NordLynx", "OpenVPN", "Wintun", "TAP-Nord")
+    candidates = [
+        a for a in adapters_result.adapters
+        if not any(x in a.name for x in _VIRTUAL)
+    ]
+    wifi = next((a for a in candidates if "Wi-Fi" in a.name and a.connected), None)
+    eth  = next((a for a in candidates if "Ethernet" in a.name and a.connected), None)
+    return wifi or eth

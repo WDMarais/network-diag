@@ -35,9 +35,11 @@ docs/
 
 ## Dev setup
 
+No external dependencies. Run tests with the stdlib `unittest` runner:
+
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install pytest
-pytest
+python3 -m unittest discover -s tests -t . -v
 ```
+
+`-s tests` sets the search directory; `-t .` sets the top-level directory added
+to `sys.path`, making the `netdiag` package importable without installation.

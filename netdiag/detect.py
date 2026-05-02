@@ -17,9 +17,9 @@ def _detect() -> str:
     if sys.platform == "win32":
         return "windows"
     try:
-        version = open("/proc/version").read().lower()
-        if "microsoft" in version:
-            return "wsl2"
+        with open("/proc/version") as f:
+            if "microsoft" in f.read().lower():
+                return "wsl2"
     except OSError:
         pass
     return "linux"

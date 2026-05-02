@@ -48,3 +48,8 @@ def latency(ms: float | None) -> str:
     if ms < 30:    return f"{GREEN}{ms:.0f}ms{RESET}"
     if ms < 100:   return f"{YELLOW}{ms:.0f}ms{RESET}"
     return f"{RED}{ms:.0f}ms{RESET}"
+
+
+def pad(text: str, width: int) -> str:
+    """Left-align text in a field of the given width."""
+    return f"{text:<{width}}"

@@ -30,6 +30,14 @@ from netdiag.parsers import wifi as wifi_parser
 _SIGNAL_WARN    = 40    # % below this → degraded
 _GW_LOSS_WARN   = 15    # % above this → degraded
 _LATENCY_WARN   = 150   # ms above this → degraded
+_INET_LOSS_WARN = 10    # % above this → warn in render
+
+# ── Adapter display ───────────────────────────────────────────────────────────
+
+_ADAPTER_COL   = 34
+_VPN_NAMES     = ("NordLynx", "OpenVPN", "Wintun", "TAP-Nord")
+_VIRTUAL_NAMES = ("vEthernet", "Local Area Connection", "Bluetooth")
+_SKIP_NAMES    = _VPN_NAMES + _VIRTUAL_NAMES
 
 
 # ── run() ─────────────────────────────────────────────────────────────────────
@@ -143,32 +151,33 @@ def render(report: DiagnosticReport) -> None:
     _render_footer(report)
 
 
+def _adapter_row(fn, name: str, detail: str) -> None:
+    print(f"  {fn(d.pad(name, _ADAPTER_COL) + ' ' + detail)}")
+
+
 def _render_adapters(report: DiagnosticReport) -> None:
     print(d.bold("ADAPTERS"))
     for adapter in report.adapters.adapters:
-        _VPN = ("NordLynx", "OpenVPN", "Wintun", "TAP-Nord")
-        _VIRTUAL = ("vEthernet", "Local Area Connection", "Bluetooth")
-        is_vpn     = any(x in adapter.name for x in _VPN)
-        is_virtual = any(x in adapter.name for x in _VIRTUAL)
+        is_vpn     = any(x in adapter.name for x in _VPN_NAMES)
+        is_virtual = any(x in adapter.name for x in _VIRTUAL_NAMES)
 
         if is_virtual:
             continue
         elif not adapter.connected:
             if is_vpn:
                 continue
-            disconnected = d.dim("disconnected")
-            print(f"  {d.err(f'{adapter.name:<34} {disconnected}')}")
+            _adapter_row(d.err, adapter.name, d.dim("disconnected"))
         elif is_vpn:
             if adapter.gateway:
-                print(f"  {d.ok(f'{adapter.name:<34} {adapter.ip}  gw {adapter.gateway}')}")
+                _adapter_row(d.ok,   adapter.name, f"{adapter.ip}  gw {adapter.gateway}")
             else:
-                print(f"  {d.warn(f'{adapter.name:<34} {adapter.ip}  (tunnel not active)')}")
+                _adapter_row(d.warn, adapter.name, f"{adapter.ip}  (tunnel not active)")
         else:
             gw = f"  gw {adapter.gateway}" if adapter.gateway else ""
             if adapter.is_apipa():
-                print(f"  {d.warn(f'{adapter.name:<34} {adapter.ip} (APIPA — DHCP failed)')}")
+                _adapter_row(d.warn, adapter.name, f"{adapter.ip} (APIPA — DHCP failed)")
             else:
-                print(f"  {d.ok(f'{adapter.name:<34} {adapter.ip}{gw}')}")
+                _adapter_row(d.ok,   adapter.name, f"{adapter.ip}{gw}")
     print()
 
 
@@ -228,7 +237,7 @@ def _render_connectivity(report: DiagnosticReport) -> None:
     inet = report.internet_ping
     if inet:
         line = f"Internet (8.8.8.8)  {d.loss(inet.loss_pct)}  {d.latency(inet.avg_ms)}"
-        print(f"  {d.warn(line) if inet.loss_pct > 10 else d.ok(line)}")
+        print(f"  {d.warn(line) if inet.loss_pct > _INET_LOSS_WARN else d.ok(line)}")
     elif report.failure_layer == "internet":
         print(f"  {d.err('Internet (8.8.8.8)  unreachable')}")
 
@@ -289,11 +298,9 @@ def _render_footer(report: DiagnosticReport) -> None:
 
 def _primary_adapter(adapters_result: AdaptersResult) -> Optional[Adapter]:
     """WiFi preferred over ethernet; ignore virtual/VPN adapters."""
-    _VIRTUAL = ("vEthernet", "Local Area Connection", "Bluetooth",
-                 "NordLynx", "OpenVPN", "Wintun", "TAP-Nord")
     candidates = [
         a for a in adapters_result.adapters
-        if not any(x in a.name for x in _VIRTUAL)
+        if not any(x in a.name for x in _SKIP_NAMES)
     ]
     wifi = next((a for a in candidates if "Wi-Fi" in a.name and a.connected), None)
     eth  = next((a for a in candidates if "Ethernet" in a.name and a.connected), None)

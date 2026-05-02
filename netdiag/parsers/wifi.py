@@ -6,11 +6,13 @@ Windows/WSL2:
   networks   → netsh wlan show networks mode=bssid
 
 Linux:
-  interface  → iw dev <iface> info   (stub)
-  networks   → iw dev <iface> scan   (stub)
+  interface  → iw dev  (to find iface name)  +  iw dev <iface> link
+  networks   → iw dev  (to find iface name)  +  iw dev <iface> scan
+              (scan requires root / CAP_NET_ADMIN)
 """
 
 import re
+from typing import Optional
 from netdiag import detect
 from netdiag.models import (
     WifiIface, WifiIfaceResult,
@@ -28,11 +30,17 @@ def get_interface() -> WifiIfaceResult:
         )
         return _parse_netsh_interfaces(raw)
     else:
-        raw = detect.run(
+        dev_raw    = detect.run(cmd_windows=[], cmd_linux=["iw", "dev"])
+        iface_name = _find_wlan_iface(dev_raw)
+        if not iface_name:
+            result = WifiIfaceResult()
+            result.warnings.append("no wireless interface found")
+            return result
+        link_raw = detect.run(
             cmd_windows=[],
-            cmd_linux=["iw", "dev"],
+            cmd_linux=["iw", "dev", iface_name, "link"],
         )
-        return _parse_iw_info(raw)
+        return _parse_iw_link(iface_name, link_raw)
 
 
 def _parse_netsh_interfaces(raw: str) -> WifiIfaceResult:
@@ -88,9 +96,54 @@ def _parse_netsh_interfaces(raw: str) -> WifiIfaceResult:
     return result
 
 
-def _parse_iw_info(raw: str) -> WifiIfaceResult:
+def _find_wlan_iface(raw: str) -> Optional[str]:
+    """Return the first wireless interface name from 'iw dev' output."""
+    for line in raw.splitlines():
+        m = re.match(r'^\s+Interface\s+(\S+)', line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _parse_iw_link(iface_name: str, raw: str) -> WifiIfaceResult:
+    """Parse 'iw dev <iface> link' output."""
     result = WifiIfaceResult()
-    result.warnings.append("Linux iw parser not yet implemented")
+
+    if not raw.strip() or "not connected" in raw.lower():
+        result.warnings.append(f"{iface_name} is not connected to any network")
+        return result
+
+    iface = WifiIface(connected=True)
+
+    for line in raw.splitlines():
+        ls = line.strip()
+
+        m = re.match(r'^Connected to ([0-9a-f:]{17})', ls, re.I)
+        if m:
+            iface.bssid = m.group(1)
+
+        m = re.match(r'^SSID:\s*(.+)$', ls)
+        if m:
+            iface.ssid = m.group(1)
+
+        m = re.match(r'^freq:\s*(\d+)', ls)
+        if m:
+            iface.band, iface.channel = _freq_to_band_channel(int(m.group(1)))
+
+        m = re.match(r'^signal:\s*(-[\d.]+)\s*dBm', ls)
+        if m:
+            iface.rssi = int(float(m.group(1)))
+            iface.signal_pct = _rssi_to_pct(iface.rssi)
+
+        m = re.match(r'^rx bitrate:\s*([\d.]+)', ls)
+        if m:
+            iface.rx_mbps = float(m.group(1))
+
+    if not iface.ssid:
+        result.warnings.append(f"{iface_name} connected but SSID could not be parsed")
+        return result
+
+    result.iface = iface
     return result
 
 
@@ -105,12 +158,18 @@ def get_networks() -> NetworksResult:
         )
         return _parse_netsh_networks(raw)
     else:
-        raw = detect.run(
+        dev_raw    = detect.run(cmd_windows=[], cmd_linux=["iw", "dev"])
+        iface_name = _find_wlan_iface(dev_raw)
+        if not iface_name:
+            result = NetworksResult()
+            result.warnings.append("no wireless interface found for scan")
+            return result
+        scan_raw = detect.run(
             cmd_windows=[],
-            cmd_linux=["iw", "dev", "wlan0", "scan"],
+            cmd_linux=["iw", "dev", iface_name, "scan"],
             timeout=20,
         )
-        return _parse_iw_scan(raw)
+        return _parse_iw_scan(scan_raw)
 
 
 def _parse_netsh_networks(raw: str) -> NetworksResult:
@@ -175,6 +234,83 @@ def _parse_netsh_networks(raw: str) -> NetworksResult:
 
 
 def _parse_iw_scan(raw: str) -> NetworksResult:
+    """Parse 'iw dev <iface> scan' output. Requires root / CAP_NET_ADMIN."""
     result = NetworksResult()
-    result.warnings.append("Linux iw scan parser not yet implemented")
+
+    if not raw.strip():
+        result.warnings.append("iw scan produced no output — may require root (sudo)")
+        return result
+
+    networks_by_ssid: dict[str, Network] = {}
+    current_mac: Optional[str]   = None
+    current_ssid: Optional[str]  = None
+    current_freq: Optional[int]  = None
+    current_signal: Optional[float] = None
+
+    def _flush() -> None:
+        nonlocal current_mac, current_ssid, current_freq, current_signal
+        if current_mac is None:
+            return
+        ssid  = current_ssid or ""
+        band, channel = _freq_to_band_channel(current_freq) if current_freq else (None, None)
+        bssid = BssidInfo(
+            mac=current_mac,
+            signal_pct=_rssi_to_pct(int(current_signal)) if current_signal is not None else None,
+            band=band,
+            channel=channel,
+        )
+        if ssid not in networks_by_ssid:
+            networks_by_ssid[ssid] = Network(ssid=ssid)
+        networks_by_ssid[ssid].bssids.append(bssid)
+        current_mac = current_ssid = current_freq = current_signal = None
+
+    for line in raw.splitlines():
+        ls = line.strip()
+
+        m = re.match(r'^BSS ([0-9a-f:]{17})', ls, re.I)
+        if m:
+            _flush()
+            current_mac = m.group(1)
+            continue
+
+        if current_mac is None:
+            continue
+
+        m = re.match(r'^freq:\s*(\d+)', ls)
+        if m:
+            current_freq = int(m.group(1))
+            continue
+
+        m = re.match(r'^signal:\s*(-[\d.]+)\s*dBm', ls)
+        if m:
+            current_signal = float(m.group(1))
+            continue
+
+        m = re.match(r'^SSID:\s*(.*)', ls)
+        if m:
+            current_ssid = m.group(1).strip() or None
+
+    _flush()
+
+    result.networks = list(networks_by_ssid.values())
+    if not result.networks:
+        result.warnings.append("no networks found in scan output")
+
     return result
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _rssi_to_pct(rssi: int) -> int:
+    """Convert RSSI dBm to approximate signal percentage (0–100)."""
+    return max(0, min(100, 2 * (rssi + 100)))
+
+
+def _freq_to_band_channel(freq: int) -> tuple[str, Optional[int]]:
+    """Convert frequency in MHz to (band label, channel number)."""
+    if freq < 3000:
+        return "2.4 GHz", round((freq - 2407) / 5)
+    elif freq < 5950:
+        return "5 GHz", round((freq - 5000) / 5)
+    else:
+        return "6 GHz", round((freq - 5950) / 5)

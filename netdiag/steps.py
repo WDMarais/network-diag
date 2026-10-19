@@ -11,7 +11,7 @@ do offline — so the offline-useful steps stay visible and uncluttered.
 """
 
 from typing import Optional
-from netdiag.models import TraceResult, Guidance
+from netdiag.models import TraceResult, PmtuResult, Guidance
 
 
 # ── Guidance functions ────────────────────────────────────────────────────────
@@ -187,6 +187,43 @@ def for_dns_failed() -> Guidance:
         blockers=[
             "Some ISPs intercept DNS queries — if custom DNS servers don't help, "
             "try DNS-over-HTTPS in your browser settings",
+        ],
+    )
+
+
+def for_mtu_blackhole(pmtu: PmtuResult) -> Guidance:
+    """
+    Guidance for the silent-drop scenario: the interface MTU is larger than the
+    path can carry, so oversized packets vanish with no ICMP notice. Small ops
+    work; bulk transfers hang. Common behind VPN tunnels and in WSL2.
+    """
+    iface = pmtu.iface or "the interface"
+    conf  = pmtu.configured_mtu
+    path  = pmtu.path_mtu
+    conf_str = f"{conf}" if conf is not None else "a larger value"
+
+    return Guidance(
+        title="MTU black-hole (large packets silently dropped)",
+        diagnosis=(
+            f"{iface} is set to an MTU of {conf_str}, but the path to the internet only "
+            f"carries {path}. Packets larger than {path} bytes are dropped without an ICMP "
+            "notice, so small requests (ping, DNS, chat) succeed while bulk transfers "
+            "(git clone, package installs, large downloads) stall. The link looks healthy "
+            "but throughput collapses."
+        ),
+        steps=[
+            f"Lower the interface MTU to {path}: sudo ip link set dev {iface} mtu {path}",
+            "Make it survive reboots with a systemd unit bound to the interface device — "
+            "more reliable than a WSL /etc/wsl.conf [boot] command, which can run before "
+            "the interface exists and silently no-op",
+            f"On WSL2 the root cause is the Windows host vNIC — in an elevated PowerShell: "
+            f'netsh interface ipv4 set subinterface "vEthernet (WSL)" mtu={path} store=persistent',
+            "If a VPN is active, tunnel overhead is the usual cause; an MTU around "
+            "1350–1400 is typically safe on VPN links",
+        ],
+        blockers=[
+            "If the low path MTU is upstream (an ISP or VPN concentrator), you can only "
+            "work around it by lowering your own MTU — you cannot raise the path",
         ],
     )
 

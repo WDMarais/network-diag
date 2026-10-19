@@ -87,6 +87,32 @@ class PingResult:
 
 
 @dataclass
+class PmtuResult:
+    """
+    Path-MTU probe: the MTU configured on the local interface vs the largest
+    MTU that actually traverses the path to a public host.
+
+    When configured_mtu > path_mtu, oversized packets are dropped silently
+    (no ICMP 'fragmentation needed' survives many VPN/NAT hops), so TCP stalls
+    on bulk transfers while small packets sail through — the "connected but
+    everything hangs" black-hole.
+    """
+    host: str
+    iface: Optional[str] = None
+    configured_mtu: Optional[int] = None   # MTU set on the local interface
+    path_mtu: Optional[int] = None         # largest MTU that reaches the host
+    blackhole: bool = False                # configured_mtu > path_mtu → silent drops
+    reachable: bool = False                # did even the smallest probe get through
+    warnings: list[str] = field(default_factory=list)
+
+    def wasted(self) -> Optional[int]:
+        """Bytes of MTU the interface claims but the path won't carry."""
+        if self.configured_mtu is not None and self.path_mtu is not None:
+            return self.configured_mtu - self.path_mtu
+        return None
+
+
+@dataclass
 class Guidance:
     title: str
     diagnosis: str
@@ -148,4 +174,5 @@ class DiagnosticReport:
     trace: Optional[TraceResult]         # only populated when internet is unreachable
 
     guidance: Optional[Guidance]
+    pmtu: Optional[PmtuResult] = None    # only populated when connected (not in --fast)
     warnings: list[str] = field(default_factory=list)

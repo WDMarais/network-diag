@@ -10,8 +10,9 @@ nslookup output is consistent across platforms so one parser handles both.
 """
 
 import re
+from typing import Callable, Optional
 from netdiag import detect
-from netdiag.models import PingResult, DnsResult, TraceResult, Hop
+from netdiag.models import PingResult, DnsResult, TraceResult, Hop, PmtuResult
 
 
 # ── Ping ─────────────────────────────────────────────────────────────────────
@@ -256,3 +257,178 @@ def _parse_traceroute(host: str, raw: str) -> TraceResult:
         result.warnings.append("no hops parsed from traceroute output")
 
     return result
+
+
+# ── Path MTU ──────────────────────────────────────────────────────────────────
+#
+# The other checks use the Windows stack on WSL2 (ping.exe etc.) because the
+# .exe tools see real hardware. The MTU black-hole is the deliberate exception:
+# it lives on the WSL 'eth0' interface, which ping.exe — running on the Windows
+# host with its own adapter — cannot see. So on WSL2 this probe behaves like
+# native Linux (ip + ping -M do), and only genuine Windows uses ping.exe.
+
+_MTU_OVERHEAD = 28    # ICMP echo header (8) + IPv4 header (20); MTU = payload + 28
+_PMTU_FLOOR   = 1200  # below this the path is broken, not merely mistuned — don't probe lower
+_PMTU_CEIL    = 1500  # standard Ethernet MTU; nothing on these links exceeds it
+
+
+def probe_pmtu(host: str = "8.8.8.8", iface: Optional[str] = None) -> PmtuResult:
+    """
+    Find the real path MTU with a don't-fragment ping search and compare it to
+    the MTU configured on the local interface. See PmtuResult for what a
+    black-hole means.
+
+    Runs several pings (a binary search), so it is heavier than the other
+    checks — callers gate it behind an already-reachable internet and skip it
+    in --fast mode.
+    """
+    if detect.PLATFORM == "windows":
+        return _probe_pmtu_windows(host)
+    return _probe_pmtu_linux(host, iface)
+
+
+def _probe_pmtu_linux(host: str, iface: Optional[str]) -> PmtuResult:
+    from netdiag import nix
+
+    result = PmtuResult(host=host)
+
+    if iface is None:
+        iface = _parse_iface_linux(nix.run(["ip", "-o", "route", "get", host], timeout=4))
+    result.iface = iface
+
+    if iface:
+        result.configured_mtu = _parse_iface_mtu_linux(
+            nix.run(["ip", "-o", "link", "show", iface], timeout=4)
+        )
+
+    ceil = result.configured_mtu or _PMTU_CEIL
+    result.path_mtu = _search_path_mtu(
+        lambda mtu: _df_ping_passed_linux(
+            nix.run(
+                ["ping", "-c", "1", "-W", "2", "-M", "do", "-s", str(mtu - _MTU_OVERHEAD), host],
+                timeout=4,
+            )
+        ),
+        floor=_PMTU_FLOOR,
+        ceil=ceil,
+    )
+    _finish_pmtu(result)
+    return result
+
+
+def _probe_pmtu_windows(host: str) -> PmtuResult:
+    from netdiag import win
+
+    result = PmtuResult(host=host)
+    result.configured_mtu = _parse_subinterface_mtu_windows(
+        win.run(["netsh.exe", "interface", "ipv4", "show", "subinterfaces"], timeout=6)
+    )
+
+    ceil = result.configured_mtu or _PMTU_CEIL
+    result.path_mtu = _search_path_mtu(
+        lambda mtu: _df_ping_passed_windows(
+            win.run(
+                ["ping.exe", "-n", "1", "-f", "-l", str(mtu - _MTU_OVERHEAD), host],
+                timeout=4,
+            )
+        ),
+        floor=_PMTU_FLOOR,
+        ceil=ceil,
+    )
+    _finish_pmtu(result)
+    return result
+
+
+def _finish_pmtu(result: PmtuResult) -> None:
+    """Shared verdict logic once path_mtu has been searched."""
+    if result.path_mtu is None:
+        result.warnings.append(
+            f"no DF ping reached {result.host} even at {_PMTU_FLOOR} MTU — "
+            "path may be down or blocking all ICMP, so MTU could not be measured"
+        )
+        return
+
+    result.reachable = True
+    if result.configured_mtu is not None and result.path_mtu < result.configured_mtu:
+        result.blackhole = True
+
+
+def _search_path_mtu(ok: Callable[[int], bool], floor: int, ceil: int) -> Optional[int]:
+    """
+    Largest MTU in [floor, ceil] for which ok(mtu) is True, by binary search.
+
+    Relies on MTU monotonicity: if a packet of size N gets through, every
+    smaller packet does too. Returns None when even `floor` fails.
+    """
+    if floor > ceil:
+        floor = ceil
+    if not ok(floor):
+        return None
+    if ok(ceil):
+        return ceil
+    lo, hi = floor, ceil        # invariant: ok(lo) True, ok(hi) False
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if ok(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _parse_iface_linux(raw: str) -> Optional[str]:
+    """Pull the egress interface from `ip -o route get <host>` output.
+
+    e.g. '8.8.8.8 via 192.168.0.1 dev eth0 src 192.168.0.113 ...' → 'eth0'
+    """
+    m = re.search(r'\bdev\s+(\S+)', raw)
+    return m.group(1) if m else None
+
+
+def _parse_iface_mtu_linux(raw: str) -> Optional[int]:
+    """Pull the MTU from `ip -o link show <iface>` output.
+
+    e.g. '2: eth0: <...> mtu 1420 qdisc ...' → 1420
+    """
+    m = re.search(r'\bmtu\s+(\d+)', raw)
+    return int(m.group(1)) if m else None
+
+
+def _df_ping_passed_linux(raw: str) -> bool:
+    """True when a Linux `ping -M do` echo actually returned.
+
+    A too-big packet prints 'ping: local error: message too long' and
+    '0 received'; a black-holed one just times out ('0 received'). Both fail.
+    """
+    return re.search(r'\b1 received\b', raw) is not None
+
+
+def _df_ping_passed_windows(raw: str) -> bool:
+    """True when a Windows `ping -f` echo actually returned.
+
+    A too-big packet yields an ICMP error reply 'Packet needs to be fragmented
+    but DF set.' — which has no 'TTL=' — so keying on TTL= excludes it.
+    """
+    return "TTL=" in raw and "fragmented" not in raw.lower()
+
+
+def _parse_subinterface_mtu_windows(raw: str) -> Optional[int]:
+    """
+    Pull the effective MTU from `netsh interface ipv4 show subinterfaces`.
+
+    Columns:  MTU  MediaSenseState  BytesIn  BytesOut  Interface
+    We take the smallest non-loopback MTU >= 576 — the internet-facing
+    interface is the binding constraint, and loopback's 4-billion MTU is noise.
+    """
+    mtus = []
+    for line in raw.splitlines():
+        m = re.match(r'\s*(\d+)\s+\d+\s+\d+\s+\d+\s+(\S.*)$', line)
+        if not m:
+            continue
+        name = m.group(2).strip().lower()
+        if "loopback" in name:
+            continue
+        mtu = int(m.group(1))
+        if mtu >= 576:
+            mtus.append(mtu)
+    return min(mtus) if mtus else None

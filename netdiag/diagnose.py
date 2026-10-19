@@ -19,7 +19,7 @@ from netdiag import detect, checks, steps
 from netdiag import display as d
 from netdiag.models import (
     Adapter, AdaptersResult, WifiIfaceResult, NetworksResult,
-    PingResult, DnsResult, TraceResult, DiagnosticReport,
+    PingResult, DnsResult, TraceResult, PmtuResult, DiagnosticReport,
 )
 from netdiag.parsers import adapters as adapters_parser
 from netdiag.parsers import wifi as wifi_parser
@@ -73,6 +73,7 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
             dns=kwargs.get("dns"),
             trace=kwargs.get("trace"),
             guidance=guidance,
+            pmtu=kwargs.get("pmtu"),
             warnings=warnings,
         )
 
@@ -115,23 +116,38 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
         return _report("offline", "dns", steps.for_dns_failed(),
                        gateway_ping=gw, internet_ping=inet, dns=dns)
 
+    # ── Path MTU — heavier (a ping search), so only when reachable, not in --fast ──
+    pmtu = None
+    if not fast:
+        pmtu = checks.probe_pmtu("8.8.8.8")
+        warnings.extend(pmtu.warnings)
+
     # ── Connected — assess quality ──
     iface      = wifi_result.iface
     signal_pct = iface.signal_pct if iface else None
     loss_pct   = gw.loss_pct
     avg_ms     = inet.avg_ms
+    blackhole  = pmtu is not None and pmtu.blackhole
 
     degraded = (
         (signal_pct is not None and signal_pct < _SIGNAL_WARN) or
         loss_pct > _GW_LOSS_WARN or
-        (avg_ms is not None and avg_ms > _LATENCY_WARN)
+        (avg_ms is not None and avg_ms > _LATENCY_WARN) or
+        blackhole
     )
 
-    status   = "degraded" if degraded else "connected"
-    guidance = steps.for_degraded(loss_pct, signal_pct, avg_ms) if degraded else None
+    status = "degraded" if degraded else "connected"
+    # A black-hole is silent and specific — prefer its guidance over the generic
+    # WiFi-quality advice, which would send the user chasing the wrong thing.
+    if blackhole:
+        guidance = steps.for_mtu_blackhole(pmtu)
+    elif degraded:
+        guidance = steps.for_degraded(loss_pct, signal_pct, avg_ms)
+    else:
+        guidance = None
 
     return _report(status, None, guidance,
-                   gateway_ping=gw, internet_ping=inet, dns=dns)
+                   gateway_ping=gw, internet_ping=inet, dns=dns, pmtu=pmtu)
 
 
 # ── render() ─────────────────────────────────────────────────────────────────
@@ -254,6 +270,20 @@ def _render_connectivity(report: DiagnosticReport) -> None:
         print(f"  {d.ok(f'DNS             {dns.host} → {dns.address}')}")
     elif report.failure_layer == "dns":
         print(f"  {d.err(f'DNS             failed to resolve {report.dns.host}')}")
+
+    # Path MTU
+    pmtu = report.pmtu
+    if pmtu and pmtu.path_mtu:
+        iface = pmtu.iface or "iface"
+        if pmtu.blackhole:
+            line = f"Path MTU        {pmtu.path_mtu}  ({iface} set to {pmtu.configured_mtu} — black-hole, {pmtu.wasted()} over)"
+            print(f"  {d.warn(line)}")
+        elif pmtu.configured_mtu:
+            print(f"  {d.ok(f'Path MTU        {pmtu.path_mtu}  ({iface} matches path)')}")
+        else:
+            print(f"  {d.ok(f'Path MTU        {pmtu.path_mtu}')}")
+    elif pmtu and pmtu.warnings:
+        print(f"  {d.warn('Path MTU        could not measure (path blocked ICMP)')}")
 
     print()
 

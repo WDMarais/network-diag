@@ -1,0 +1,21 @@
+# systemd user service: record a netdiag sample every 60s.
+#
+# Install:
+#   cp scripts/netdiag-collect.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now netdiag-collect
+# Watch:   journalctl --user -u netdiag-collect -f
+#
+# WorkingDirectory assumes the repo lives at ~/coding-projects/network-diag.
+
+[Unit]
+Description=netdiag continuous network sampling
+
+[Service]
+WorkingDirectory=%h/coding-projects/network-diag
+ExecStart=/usr/bin/python3 netdiag.py --collect --interval 60
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

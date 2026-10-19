@@ -15,7 +15,7 @@ import pathlib
 import sys
 import time
 
-from netdiag import diagnose
+from netdiag import collect, diagnose
 
 _GLOSSARY = pathlib.Path(__file__).parent / "docs" / "glossary.md"
 
@@ -61,10 +61,29 @@ def main() -> None:
         "--glossary", action="store_true",
         help="print networking term definitions and exit",
     )
+    ap.add_argument(
+        "--collect", action="store_true",
+        help="record one sample of every layer to SQLite (with --interval: keep recording)",
+    )
+    ap.add_argument(
+        "--interval", type=int, metavar="SECONDS",
+        help="with --collect: take a sample every N seconds until Ctrl-C",
+    )
+    ap.add_argument(
+        "--db", default=str(collect.DEFAULT_DB), metavar="PATH",
+        help=f"with --collect: SQLite database (default {collect.DEFAULT_DB})",
+    )
     args = ap.parse_args()
 
     if args.glossary:
         print(_GLOSSARY.read_text())
+        sys.exit(0)
+
+    if args.collect:
+        try:
+            collect.run(args.db, args.interval)
+        except KeyboardInterrupt:
+            print("\n  stopped.")
         sys.exit(0)
 
     if args.watch:

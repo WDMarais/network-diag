@@ -177,4 +177,5 @@ class DiagnosticReport:
 
     guidance: Optional[Guidance]
     pmtu: Optional[PmtuResult] = None    # only populated when connected (not in --fast)
+    dns_servers: list[DnsResult] = field(default_factory=list)  # per-server probes (not in --fast)
     warnings: list[str] = field(default_factory=list)

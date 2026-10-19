@@ -74,6 +74,7 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
             trace=kwargs.get("trace"),
             guidance=guidance,
             pmtu=kwargs.get("pmtu"),
+            dns_servers=kwargs.get("dns_servers", []),
             warnings=warnings,
         )
 
@@ -109,12 +110,17 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
                        gateway_ping=gw, internet_ping=inet, trace=trace)
 
     # ── Layer 4: DNS ──
-    dns = checks.check_dns("google.com")
+    # The verdict comes from the system resolver; the per-server probes only
+    # explain it (e.g. a VPN blocking every resolver but its own).
+    dns = checks.check_dns_system("google.com")
     warnings.extend(dns.warnings)
+    dns_servers = [] if fast else checks.probe_dns_servers(
+        "google.com", _dns_candidates(adapters_result))
 
     if not dns.resolved:
         return _report("offline", "dns", steps.for_dns_failed(),
-                       gateway_ping=gw, internet_ping=inet, dns=dns)
+                       gateway_ping=gw, internet_ping=inet, dns=dns,
+                       dns_servers=dns_servers)
 
     # ── Path MTU — heavier (a ping search), so only when reachable, not in --fast ──
     pmtu = None
@@ -147,7 +153,8 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
         guidance = None
 
     return _report(status, None, guidance,
-                   gateway_ping=gw, internet_ping=inet, dns=dns, pmtu=pmtu)
+                   gateway_ping=gw, internet_ping=inet, dns=dns, pmtu=pmtu,
+                   dns_servers=dns_servers)
 
 
 # ── render() ─────────────────────────────────────────────────────────────────
@@ -267,9 +274,14 @@ def _render_connectivity(report: DiagnosticReport) -> None:
     # DNS
     dns = report.dns
     if dns and dns.resolved:
-        print(f"  {d.ok(f'DNS             {dns.host} → {dns.address}')}")
+        print(f"  {d.ok(f'DNS             {dns.host} → {dns.address}  (system, {dns.elapsed_ms}ms)')}")
     elif report.failure_layer == "dns":
         print(f"  {d.err(f'DNS             failed to resolve {report.dns.host}')}")
+    for s in report.dns_servers:
+        if s.resolved:
+            print(f"  {d.ok(f'  via {s.server:<15} {s.elapsed_ms}ms')}")
+        else:
+            print(f"  {d.warn(f'  via {s.server:<15} no answer ({s.elapsed_ms}ms)')}")
 
     # Path MTU
     pmtu = report.pmtu
@@ -325,6 +337,16 @@ def _render_footer(report: DiagnosticReport) -> None:
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
+
+_PUBLIC_RESOLVERS = ("1.1.1.1", "8.8.8.8")
+
+
+def _dns_candidates(adapters_result: AdaptersResult) -> list[str]:
+    """DNS servers of every connected adapter (VPN included), then public resolvers; deduped."""
+    servers = [s for a in adapters_result.adapters if a.connected for s in a.dns]
+    servers.extend(_PUBLIC_RESOLVERS)
+    return list(dict.fromkeys(servers))
+
 
 def _primary_adapter(adapters_result: AdaptersResult) -> Optional[Adapter]:
     """WiFi preferred over ethernet; ignore virtual/VPN adapters."""

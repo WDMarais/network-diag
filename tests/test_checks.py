@@ -309,3 +309,50 @@ class TestTraceroute(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── System resolver / candidate servers ───────────────────────────────────────
+
+from netdiag.checks import _parse_first_ipv4
+from netdiag.diagnose import _dns_candidates
+from netdiag.models import Adapter, AdaptersResult
+
+GETENT_AHOSTSV4 = """\
+142.251.47.14   STREAM google.com
+142.251.47.14   DGRAM
+142.251.47.14   RAW
+"""
+
+
+class TestFirstIpv4(unittest.TestCase):
+
+    def test_resolve_dnsname_single_line(self):
+        r = _parse_first_ipv4("google.com", "142.251.47.14\r\n")
+        self.assertTrue(r.resolved)
+        self.assertEqual(r.address, "142.251.47.14")
+
+    def test_getent(self):
+        self.assertEqual(_parse_first_ipv4("google.com", GETENT_AHOSTSV4).address, "142.251.47.14")
+
+    def test_empty_warns(self):
+        r = _parse_first_ipv4("google.com", "")
+        self.assertFalse(r.resolved)
+        self.assertEqual(len(r.warnings), 1)
+
+    def test_server_is_none_for_system(self):
+        self.assertIsNone(_parse_first_ipv4("google.com", "1.2.3.4").server)
+
+
+class TestDnsCandidates(unittest.TestCase):
+
+    def test_connected_adapters_then_public_deduped(self):
+        ar = AdaptersResult(adapters=[
+            Adapter(name="Ethernet", connected=True, dns=["192.168.0.1", "196.43.38.190"]),
+            Adapter(name="NordLynx", connected=True, dns=["103.86.96.100", "1.1.1.1"]),
+            Adapter(name="Wi-Fi", connected=False, dns=["9.9.9.9"]),
+        ])
+        self.assertEqual(_dns_candidates(ar),
+                         ["192.168.0.1", "196.43.38.190", "103.86.96.100", "1.1.1.1", "8.8.8.8"])
+
+    def test_no_adapters_gives_public(self):
+        self.assertEqual(_dns_candidates(AdaptersResult()), ["1.1.1.1", "8.8.8.8"])

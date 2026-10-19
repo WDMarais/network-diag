@@ -10,6 +10,8 @@ nslookup output is consistent across platforms so one parser handles both.
 """
 
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 from netdiag import detect
 from netdiag.models import PingResult, DnsResult, TraceResult, Hop, PmtuResult
@@ -98,17 +100,61 @@ def _parse_linux_ping(host: str, raw: str) -> PingResult:
 
 # ── DNS ──────────────────────────────────────────────────────────────────────
 
-def check_dns(host: str = "google.com") -> DnsResult:
+def check_dns_system(host: str = "google.com") -> DnsResult:
     """
-    nslookup output format is consistent across Windows and Linux,
-    so one parse function handles both. The executable name differs.
+    Resolve through the OS resolver, the path browsers actually use.
+
+    Bare nslookup is not that path: it asks the first adapter's DNS server
+    directly, which a VPN's leak protection may block while the VPN's own
+    resolver works fine, so it reports DNS down when it isn't. On the Windows
+    stack Resolve-DnsName goes through the Windows DNS client; on Linux
+    getent goes through nsswitch/systemd-resolved.
     """
+    start = time.monotonic()
     raw = detect.run(
-        cmd_windows=["nslookup.exe", host],
-        cmd_linux=["nslookup", host],
+        cmd_windows=["powershell.exe", "-NoProfile", "-Command",
+                     f"(Resolve-DnsName {host} -Type A -DnsOnly -ErrorAction Stop"
+                     " | Where-Object IPAddress | Select-Object -First 1).IPAddress"],
+        cmd_linux=["getent", "ahostsv4", host],
         timeout=8,
     )
-    return _parse_nslookup(host, raw)
+    result = _parse_first_ipv4(host, raw)
+    result.elapsed_ms = int((time.monotonic() - start) * 1000)
+    return result
+
+
+def check_dns_server(host: str, server: str) -> DnsResult:
+    """Ask one specific DNS server, with a short timeout so dead servers fail fast."""
+    start = time.monotonic()
+    raw = detect.run(
+        cmd_windows=["nslookup.exe", "-timeout=2", "-retry=1", host, server],
+        cmd_linux=["nslookup", "-timeout=2", "-retry=1", host, server],
+        timeout=6,
+    )
+    result = _parse_nslookup(host, raw)
+    result.server = server
+    result.elapsed_ms = int((time.monotonic() - start) * 1000)
+    return result
+
+
+def probe_dns_servers(host: str, servers: list[str]) -> list[DnsResult]:
+    """Query every server in parallel; results come back in the order given."""
+    if not servers:
+        return []
+    with ThreadPoolExecutor(max_workers=len(servers)) as pool:
+        return list(pool.map(lambda s: check_dns_server(host, s), servers))
+
+
+def _parse_first_ipv4(host: str, raw: str) -> DnsResult:
+    """First IPv4 address in the output, for Resolve-DnsName and getent ahostsv4."""
+    result = DnsResult(host=host)
+    m = re.search(r'^\s*(\d+\.\d+\.\d+\.\d+)\b', raw, re.MULTILINE)
+    if m:
+        result.resolved = True
+        result.address = m.group(1)
+    else:
+        result.warnings.append(f"system resolver could not resolve {host}")
+    return result
 
 
 def _parse_nslookup(host: str, raw: str) -> DnsResult:

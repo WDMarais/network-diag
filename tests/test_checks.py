@@ -193,6 +193,12 @@ class TestNslookup(unittest.TestCase):
         self.assertFalse(r.resolved)
         self.assertTrue(len(r.warnings) > 0)
 
+    def test_server_parsed(self):
+        self.assertEqual(_parse_nslookup("google.com", NSLOOKUP_OK).server, "8.8.8.8")
+
+    def test_server_parsed_on_failure(self):
+        self.assertEqual(_parse_nslookup("google.com", NSLOOKUP_FAILED).server, "192.168.0.1")
+
     def test_empty_input_warns(self):
         r = _parse_nslookup("google.com", "")
         self.assertFalse(r.resolved)

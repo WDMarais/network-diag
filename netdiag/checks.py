@@ -133,6 +133,10 @@ def _parse_nslookup(host: str, raw: str) -> DnsResult:
     found_name = False
     for line in raw.splitlines():
         ls = line.strip()
+        if result.server is None and not found_name:
+            m = re.match(r'^Address\s*:\s*(\d+\.\d+\.\d+\.\d+)', ls)
+            if m:
+                result.server = m.group(1)
         if re.match(r'^Name\s*:', ls):
             found_name = True
         elif found_name:

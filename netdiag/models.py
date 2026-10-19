@@ -125,6 +125,8 @@ class DnsResult:
     host: str
     resolved: bool = False
     address: Optional[str] = None
+    server: Optional[str] = None            # resolver that was asked (None = system resolver)
+    elapsed_ms: Optional[int] = None
     warnings: list[str] = field(default_factory=list)
 
 

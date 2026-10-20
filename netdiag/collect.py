@@ -3,9 +3,12 @@ Continuous collection: one compact sample of every layer, stored to SQLite.
 
 A one-off diagnostic keeps missing intermittent faults, so `collect` records
 the same layers on a schedule and leaves the judging to `report`. Every
-sample is tagged with its context (VPN on/off, interface, Wi-Fi, machine) so
-"my ISP" and "the VPN" can be told apart afterwards, and so samples from
-different machines line up in one database.
+sample is tagged with its context (VPN on/off, interface, Wi-Fi, machine,
+location) so "my ISP" and "the VPN" can be told apart afterwards, and so
+samples from different machines and places line up in one database.
+
+The location is a name given with --location, else the Wi-Fi SSID, else the
+gateway address. Samples stored before the column existed read the same way.
 
 Each sample runs its probes in parallel to stay within a few seconds. No
 sample is written while the machine sleeps; `report` reads those as gaps,
@@ -46,7 +49,8 @@ CREATE TABLE IF NOT EXISTS samples (
     iface       TEXT,
     gateway     TEXT,
     ssid        TEXT,
-    signal_pct  INTEGER
+    signal_pct  INTEGER,
+    location    TEXT                    -- --location, else SSID, else gateway
 );
 CREATE TABLE IF NOT EXISTS probes (
     sample_id   INTEGER NOT NULL REFERENCES samples(id),
@@ -84,12 +88,13 @@ class Sample:
     gateway: Optional[str] = None
     ssid: Optional[str] = None
     signal_pct: Optional[int] = None
+    location: Optional[str] = None
     probes: list[Probe] = field(default_factory=list)
 
 
 # ── Gathering ─────────────────────────────────────────────────────────────────
 
-def take_sample() -> Sample:
+def take_sample(location: Optional[str] = None) -> Sample:
     adapters = adapters_parser.get()
     wifi     = wifi_parser.get_interface()
     primary  = _primary_adapter(adapters)
@@ -105,6 +110,7 @@ def take_sample() -> Sample:
         ssid=iface.ssid if iface else None,
         signal_pct=iface.signal_pct if iface else None,
     )
+    sample.location = location or sample.ssid or sample.gateway
 
     ping_hosts = ([sample.gateway] if sample.gateway else []) + list(PING_TARGETS)
     with ThreadPoolExecutor(max_workers=len(ping_hosts) + 3) as pool:
@@ -188,16 +194,19 @@ def open_db(path) -> sqlite3.Connection:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.executescript(_SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(samples)")}
+    if "location" not in cols:
+        conn.execute("ALTER TABLE samples ADD COLUMN location TEXT")
     return conn
 
 
 def store(conn: sqlite3.Connection, sample: Sample) -> int:
     with conn:
         cur = conn.execute(
-            "INSERT INTO samples (ts, machine, platform, vpn, iface, gateway, ssid, signal_pct)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO samples (ts, machine, platform, vpn, iface, gateway, ssid, signal_pct, location)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (sample.ts, sample.machine, sample.platform, int(sample.vpn),
-             sample.iface, sample.gateway, sample.ssid, sample.signal_pct),
+             sample.iface, sample.gateway, sample.ssid, sample.signal_pct, sample.location),
         )
         sample_id = cur.lastrowid
         conn.executemany(
@@ -213,7 +222,7 @@ def store(conn: sqlite3.Connection, sample: Sample) -> int:
 def summary_line(sample: Sample) -> str:
     """One line per sample for the terminal: failures spelled out, successes compact."""
     local = datetime.fromisoformat(sample.ts).astimezone().strftime("%H:%M:%S")
-    parts = [local, "VPN" if sample.vpn else "direct"]
+    parts = [local, sample.location or "?", "VPN" if sample.vpn else "direct"]
     for p in sample.probes:
         if p.kind == "ping":
             parts.append(f"{p.target} {p.loss_pct or 0:.0f}%/{p.ms or 0:.0f}ms" if p.ok else f"{p.target} DOWN")
@@ -224,12 +233,12 @@ def summary_line(sample: Sample) -> str:
     return "  ".join(parts)
 
 
-def run(db_path=DEFAULT_DB, interval: Optional[int] = None) -> None:
+def run(db_path=DEFAULT_DB, interval: Optional[int] = None, location: Optional[str] = None) -> None:
     """Take one sample (interval=None) or loop forever, storing each."""
     conn = open_db(db_path)
     while True:
         started = time.monotonic()
-        sample = take_sample()
+        sample = take_sample(location)
         store(conn, sample)
         print(summary_line(sample), flush=True)
         if interval is None:

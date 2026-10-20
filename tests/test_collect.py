@@ -1,5 +1,7 @@
 import json
+import sqlite3
 import unittest
+import unittest.mock
 from netdiag.collect import (
     Probe, Sample, _SCHEMA, _parse_curl_timing, vpn_active, open_db, store, summary_line,
 )
@@ -78,6 +80,21 @@ class TestStore(unittest.TestCase):
         self.assertEqual(len(probes), 5)
         self.assertEqual(json.loads(probes[2][3]), {"answer": "142.251.47.14"})
         self.assertIsNone(probes[0][3])
+
+    def test_location_stored(self):
+        conn = open_db(":memory:")
+        sid = store(conn, _sample(location="home"))
+        self.assertEqual(conn.execute("SELECT location FROM samples WHERE id=?", (sid,)).fetchone()[0], "home")
+
+    def test_old_database_gains_location_column(self):
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(_SCHEMA.replace(",\n    location    TEXT                    -- --location, else SSID, else gateway", ""))
+        self.assertNotIn("location", {r[1] for r in conn.execute("PRAGMA table_info(samples)")})
+        conn.execute("INSERT INTO samples (ts, machine, platform, vpn) VALUES ('t', 'm', 'wsl2', 0)")
+        with unittest.mock.patch.object(sqlite3, "connect", return_value=conn):
+            conn = open_db(":memory:")
+        self.assertIn("location", {r[1] for r in conn.execute("PRAGMA table_info(samples)")})
+        self.assertEqual(conn.execute("SELECT count(*) FROM samples").fetchone()[0], 1)
 
     def test_schema_is_idempotent(self):
         conn = open_db(":memory:")

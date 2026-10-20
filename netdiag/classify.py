@@ -39,6 +39,7 @@ class Judged:
     layers: dict                     # layer -> OK | WARN | BAD | NA
     blame: Optional[str]             # None when every layer is ok
     detail: dict = field(default_factory=dict)   # layer -> short human text
+    location: Optional[str] = None
 
 
 @dataclass
@@ -49,6 +50,7 @@ class Incident:
     blame: str
     worst: str                       # WARN or BAD
     sample_ids: list[int] = field(default_factory=list)
+    location: Optional[str] = None
 
 
 def _loss_status(loss: Optional[float], ok: bool) -> str:
@@ -65,7 +67,7 @@ def _worst(*statuses: str) -> str:
 
 
 def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str],
-          gateway: Optional[str], probes: list[dict]) -> Judged:
+          gateway: Optional[str], probes: list[dict], location: Optional[str] = None) -> Judged:
     """probes: dicts with kind, target, ok, ms, loss_pct (as stored)."""
     layers = dict.fromkeys(LAYERS, NA)
     detail = {}
@@ -111,7 +113,7 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
             layers["https"] = WARN if http["ms"] > _HTTPS_WARN else OK
             detail["https"] = f"{http['ms']:.0f}ms"
 
-    return Judged(sample_id, ts, machine, vpn, iface, layers, _blame(layers, vpn), detail)
+    return Judged(sample_id, ts, machine, vpn, iface, layers, _blame(layers, vpn), detail, location)
 
 
 def _blame(layers: dict, vpn: bool) -> Optional[str]:
@@ -140,7 +142,7 @@ def gaps(judged: list[Judged]) -> list[tuple[str, str]]:
 def incidents(judged: list[Judged]) -> list[Incident]:
     """
     Merge consecutive non-ok samples with the same blame into incidents.
-    A gap or a change of blame ends an incident. `judged` must be one
+    A gap or a change of blame or location ends an incident. `judged` must be one
     machine's samples in time order.
     """
     gap_starts = {start for start, _ in gaps(judged)}
@@ -151,25 +153,32 @@ def incidents(judged: list[Judged]) -> list[Incident]:
             cur = None
         else:
             worst = _worst(*j.layers.values())
-            if cur and cur.blame == j.blame:
+            if cur and cur.blame == j.blame and cur.location == j.location:
                 cur.end = j.ts
                 cur.sample_ids.append(j.id)
                 cur.worst = _worst(cur.worst, worst)
             else:
-                cur = Incident(j.machine, j.ts, j.ts, j.blame, worst, [j.id])
+                cur = Incident(j.machine, j.ts, j.ts, j.blame, worst, [j.id], j.location)
                 out.append(cur)
         if j.ts in gap_starts:
             cur = None
     return out
 
 
-def load(conn, since_iso: str, machine: Optional[str] = None) -> list[Judged]:
+# Rows stored before the location column existed fall back the same way new ones do.
+LOCATION_SQL = "COALESCE(location, ssid, gateway)"
+
+
+def load(conn, since_iso: str, machine: Optional[str] = None, location: Optional[str] = None) -> list[Judged]:
     """Judge every stored sample since `since_iso`, in time order."""
-    q = "SELECT id, ts, machine, vpn, iface, gateway FROM samples WHERE ts >= ?"
+    q = f"SELECT id, ts, machine, vpn, iface, gateway, {LOCATION_SQL} FROM samples WHERE ts >= ?"
     args: list = [since_iso]
     if machine:
         q += " AND machine = ?"
         args.append(machine)
+    if location:
+        q += f" AND {LOCATION_SQL} = ?"
+        args.append(location)
     rows = conn.execute(q + " ORDER BY ts", args).fetchall()
     if not rows:
         return []
@@ -183,5 +192,5 @@ def load(conn, since_iso: str, machine: Optional[str] = None) -> list[Judged]:
             "extra": json.loads(extra) if extra else {},
         })
 
-    return [judge(sid, ts, m, bool(vpn), iface, gw, probes.get(sid, []))
-            for sid, ts, m, vpn, iface, gw in rows]
+    return [judge(sid, ts, m, bool(vpn), iface, gw, probes.get(sid, []), loc)
+            for sid, ts, m, vpn, iface, gw, loc in rows]

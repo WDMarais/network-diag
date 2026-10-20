@@ -73,6 +73,7 @@ code { font-size: 12px; }
   <header>
     <h1>netdiag</h1>
     <select id="machine" title="Machine"></select>
+    <select id="location" title="Location"></select>
     <div class="ranges" id="ranges">
       <button data-h="1">1h</button><button data-h="6">6h</button><button data-h="24">24h</button><button data-h="168">7d</button>
     </div>
@@ -120,7 +121,7 @@ const BLAME_HINT = {
 };
 const STATUS_WORD = { ok: "ok", warn: "degraded", bad: "failing", na: "not measured" };
 
-let state = { hours: 6, machine: null, data: null, selected: null };
+let state = { hours: 6, machine: null, location: "", data: null, selected: null };
 try { const h = +localStorage.getItem("netdiag.hours"); if (h) state.hours = h; } catch (e) {}
 
 const $ = (id) => document.getElementById(id);
@@ -134,6 +135,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 async function load() {
   const q = new URLSearchParams({ hours: state.hours });
   if (state.machine) q.set("machine", state.machine);
+  if (state.location) q.set("location", state.location);
   try {
     const r = await fetch(`/api/data?${q}`);
     state.data = await r.json();
@@ -148,6 +150,8 @@ async function load() {
 function render() {
   const d = state.data;
   $("machine").innerHTML = d.machines.map((m) => `<option ${m === d.machine ? "selected" : ""}>${esc(m)}</option>`).join("");
+  $("location").innerHTML = `<option value="">all locations</option>` + d.locations.map((l) =>
+    `<option value="${esc(l)}" ${l === d.location ? "selected" : ""}>${esc(l)}</option>`).join("");
   for (const b of $("ranges").children) b.classList.toggle("on", +b.dataset.h === state.hours);
   renderNow(d);
   renderTimeline(d);
@@ -231,7 +235,7 @@ $("timeline").addEventListener("mousemove", (e) => {
     tip.innerHTML = `<b>No data</b>${fmtTime(t(a), true)} to ${fmtTime(t(b), true)} (${fmtDur((t(b) - t(a)) / 1000)})<br>Machine asleep or collector off. Not counted as an outage.`;
   } else {
     const s = hit.s;
-    tip.innerHTML = `<b>${fmtTime(s.t, true)} &middot; ${s.vpn ? "via VPN" : "direct"}</b>` + state.data.layers.map((l) =>
+    tip.innerHTML = `<b>${fmtTime(s.t, true)} &middot; ${esc(s.location || "?")} &middot; ${s.vpn ? "via VPN" : "direct"}</b>` + state.data.layers.map((l) =>
       `<div><span class="dot ${s.layers[l]}"></span>${LAYER_NAMES[l]}: ${esc(s.detail[l] || STATUS_WORD[s.layers[l]])}</div>`).join("")
       + (s.blame ? `<div style="margin-top:4px">Blame: <b style="display:inline">${esc(BLAME_TEXT[s.blame])}</b></div>` : "");
   }
@@ -251,7 +255,8 @@ function renderIncidents(d) {
   const rows = [...d.incidents].reverse().map((i) => {
     const dur = (t(i.end) - t(i.start)) / 1000;
     return `<tr class="click" data-id="${i.sample_ids[0]}"><td>${fmtTime(t(i.start), state.hours > 24)}</td>`
-      + `<td>${dur ? fmtDur(dur) : "1 sample"}</td><td><span class="dot ${i.worst}"></span>${esc(BLAME_TEXT[i.blame])}</td>`
+      + `<td>${dur ? fmtDur(dur) : "1 sample"}</td><td><span class="dot ${i.worst}"></span>${esc(BLAME_TEXT[i.blame])}`
+      + `${state.location ? "" : `<div class="muted">${esc(i.location || "")}</div>`}</td>`
       + `<td>${i.sample_ids.length}</td></tr>`;
   }).join("");
   $("incidents").innerHTML = `<table><thead><tr><th>Start</th><th>Lasted</th><th>Where</th><th>Samples</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -272,7 +277,7 @@ async function select(id) {
   };
   const target = (p) => p.kind === "http" ? "google.com/generate_204" : p.target === s.gateway ? `${p.target} (router)` : p.target;
   $("detail").className = "";
-  $("detail").innerHTML = `<div class="muted" style="margin-bottom:8px">${fmtTime(t(s.ts), true)} &middot; ${esc(s.machine)} &middot; ${esc(s.iface || "")}`
+  $("detail").innerHTML = `<div class="muted" style="margin-bottom:8px">${fmtTime(t(s.ts), true)} &middot; ${esc(s.machine)} &middot; ${esc(s.location || "")} &middot; ${esc(s.iface || "")}`
     + `${s.ssid ? ` &middot; ${esc(s.ssid)} ${s.signal_pct}%` : ""} &middot; ${s.vpn ? "VPN on" : "VPN off"}</div>`
     + `<table><thead><tr><th>Probe</th><th>Target</th><th>Result</th></tr></thead><tbody>${
       s.probes.map((p) => `<tr><td><span class="dot ${p.ok ? "ok" : "bad"}"></span>${p.kind}</td><td>${esc(target(p))}</td><td>${fmtProbe(p)}</td></tr>`).join("")
@@ -285,7 +290,8 @@ $("ranges").addEventListener("click", (e) => {
   try { localStorage.setItem("netdiag.hours", h); } catch (err) {}
   load();
 });
-$("machine").addEventListener("change", (e) => { state.machine = e.target.value; state.selected = null; load(); });
+$("machine").addEventListener("change", (e) => { state.machine = e.target.value; state.location = ""; state.selected = null; load(); });
+$("location").addEventListener("change", (e) => { state.location = e.target.value; state.selected = null; load(); });
 
 load();
 setInterval(load, 60000);

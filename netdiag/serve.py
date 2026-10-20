@@ -4,7 +4,7 @@ Local dashboard for collected samples: `netdiag.py --serve`.
 Stdlib only (http.server), so it runs offline and unchanged on a Pi. The page
 in web/index.html fetches JSON from two endpoints:
 
-  /api/data?hours=N&machine=M   judged samples, gaps and incidents
+  /api/data?hours=N&machine=M&location=L   judged samples, gaps and incidents
   /api/sample/<id>              raw probes for one sample
 
 The database is opened per request, so the collector can keep writing to it.
@@ -23,17 +23,22 @@ from netdiag import classify
 _PAGE = Path(__file__).parent / "web" / "index.html"
 
 
-def data(conn, hours: float, machine=None) -> dict:
+def data(conn, hours: float, machine=None, location=None) -> dict:
     since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
     machines = [r[0] for r in conn.execute("SELECT DISTINCT machine FROM samples ORDER BY machine")]
     if machine is None and machines:
         machine = machines[0]
-    judged = classify.load(conn, since, machine)
+    locations = [r[0] for r in conn.execute(
+        f"SELECT {classify.LOCATION_SQL} AS loc FROM samples WHERE machine = ? AND loc IS NOT NULL"
+        " GROUP BY loc ORDER BY max(ts) DESC", (machine,))]
+    judged = classify.load(conn, since, machine, location)
     return {
         "now": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "since": since,
         "machine": machine,
         "machines": machines,
+        "location": location,
+        "locations": locations,
         "layers": list(classify.LAYERS),
         "samples": [asdict(j) for j in judged],
         "gaps": classify.gaps(judged),
@@ -42,8 +47,9 @@ def data(conn, hours: float, machine=None) -> dict:
 
 
 def sample(conn, sample_id: int) -> dict:
-    cols = ("id", "ts", "machine", "platform", "vpn", "iface", "gateway", "ssid", "signal_pct")
-    row = conn.execute(f"SELECT {', '.join(cols)} FROM samples WHERE id = ?", (sample_id,)).fetchone()
+    cols = ("id", "ts", "machine", "platform", "vpn", "iface", "gateway", "ssid", "signal_pct", "location")
+    exprs = [classify.LOCATION_SQL if c == "location" else c for c in cols]
+    row = conn.execute(f"SELECT {', '.join(exprs)} FROM samples WHERE id = ?", (sample_id,)).fetchone()
     if row is None:
         return {}
     probes = [
@@ -65,7 +71,8 @@ def _handler(db_path):
                     return self._send(200, "text/html; charset=utf-8", _PAGE.read_bytes())
                 if url.path == "/api/data":
                     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
-                        body = data(conn, float(q.get("hours", ["6"])[0]), q.get("machine", [None])[0])
+                        body = data(conn, float(q.get("hours", ["6"])[0]), q.get("machine", [None])[0],
+                                    q.get("location", [None])[0] or None)
                     return self._json(body)
                 if url.path.startswith("/api/sample/"):
                     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:

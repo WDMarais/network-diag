@@ -91,6 +91,11 @@ class TestIncidents(unittest.TestCase):
         js = _series([(30, False), (0, False), (30, False)])
         self.assertEqual(len(incidents(js)), 2)
 
+    def test_location_change_splits(self):
+        js = _series([(30, False), (30, False)])
+        js[1].location = "elsewhere"
+        self.assertEqual(len(incidents(js)), 2)
+
     def test_gap_splits(self):
         js = _series([(0, False), (30, False), (30, False)]) + _series([(30, False), (0, False)], start_min=30)
         for i, j in enumerate(js):
@@ -127,10 +132,26 @@ class TestLoadAndServeData(unittest.TestCase):
         self.assertEqual(len(d["samples"]), 2)
         self.assertEqual(len(d["incidents"]), 1)
 
+        self.assertEqual(d["locations"], [GW])          # no SSID or --location: the gateway
+        self.assertEqual([j.location for j in js], [GW, GW])
+
         detail = serve.sample(conn, js[1].id)
         self.assertEqual(detail["machine"], "pi")
         self.assertEqual(len(detail["probes"]), 4)
         self.assertEqual(serve.sample(conn, 999), {})
+
+    def test_location_filter_and_fallback(self):
+        conn = open_db(":memory:")
+        for i, (loc, ssid) in enumerate(((None, "h4h"), ("home", None), (None, None))):
+            s = Sample(ts=f"2099-01-01T00:00:{i * 20:02d}+00:00", machine="pi", platform="linux",
+                       vpn=False, iface="eth0", gateway=GW, ssid=ssid, location=loc)
+            s.probes = [Probe("ping", GW, True, 1.0, 0.0)]
+            store(conn, s)
+        since = "2098-01-01T00:00:00+00:00"
+        self.assertEqual([j.location for j in classify.load(conn, since)], ["h4h", "home", GW])
+        self.assertEqual([j.id for j in classify.load(conn, since, location="h4h")], [1])
+        self.assertEqual(set(serve.data(conn, hours=24 * 365 * 100)["locations"]), {"h4h", "home", GW})
+        self.assertEqual(serve.sample(conn, 1)["location"], "h4h")
 
 
 if __name__ == "__main__":

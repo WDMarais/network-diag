@@ -74,6 +74,10 @@ def main() -> None:
         help=f"with --collect: SQLite database (default {collect.DEFAULT_DB})",
     )
     ap.add_argument(
+        "--location", metavar="NAME",
+        help="with --collect: tag samples with this place (default: Wi-Fi name, else gateway)",
+    )
+    ap.add_argument(
         "--serve", action="store_true",
         help="serve a dashboard of collected samples (reads --db)",
     )
@@ -100,7 +104,7 @@ def main() -> None:
 
     if args.collect:
         try:
-            collect.run(args.db, args.interval)
+            collect.run(args.db, args.interval, args.location)
         except KeyboardInterrupt:
             print("\n  stopped.")
         sys.exit(0)

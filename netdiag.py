@@ -15,7 +15,7 @@ import pathlib
 import sys
 import time
 
-from netdiag import collect, diagnose
+from netdiag import collect, diagnose, serve
 
 _GLOSSARY = pathlib.Path(__file__).parent / "docs" / "glossary.md"
 
@@ -73,7 +73,26 @@ def main() -> None:
         "--db", default=str(collect.DEFAULT_DB), metavar="PATH",
         help=f"with --collect: SQLite database (default {collect.DEFAULT_DB})",
     )
+    ap.add_argument(
+        "--serve", action="store_true",
+        help="serve a dashboard of collected samples (reads --db)",
+    )
+    ap.add_argument(
+        "--port", type=int, default=8080,
+        help="with --serve: port (default 8080)",
+    )
+    ap.add_argument(
+        "--host", default="127.0.0.1",
+        help="with --serve: bind address; 0.0.0.0 to reach it from other devices",
+    )
     args = ap.parse_args()
+
+    if args.serve:
+        try:
+            serve.run(args.db, args.host, args.port)
+        except KeyboardInterrupt:
+            print("\n  stopped.")
+        sys.exit(0)
 
     if args.glossary:
         print(_GLOSSARY.read_text())

@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netdiag</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d232b; --muted: #677284; --line: #dde2e8;
+  --ok: #3fa66b; --warn: #e0a326; --bad: #d64545; --na: #c9cfd6; --vpn: #6f6bd8;
+  --gap: repeating-linear-gradient(45deg, #e4e7eb 0 4px, #f3f4f6 4px 8px);
+  --accent: #2f6fdb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161b; --panel: #1b2027; --text: #e3e7ec; --muted: #8b95a3; --line: #2c333d;
+    --ok: #3d9963; --warn: #c99325; --bad: #c94545; --na: #3a424d; --vpn: #8682e6;
+    --gap: repeating-linear-gradient(45deg, #262c34 0 4px, #1f242b 4px 8px);
+    --accent: #6b9cf0;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
+h1 { font-size: 18px; margin: 0 12px 0 0; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.ranges button, select { background: var(--panel); color: var(--text); border: 1px solid var(--line);
+       border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.ranges button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.spacer { flex: 1; }
+.muted { color: var(--muted); }
+#now { font-size: 20px; font-weight: 600; }
+#now .sub { display: block; font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.ok { background: var(--ok); } .warn { background: var(--warn); } .bad { background: var(--bad); } .na { background: var(--na); }
+
+#timeline { position: relative; user-select: none; }
+.row { display: grid; grid-template-columns: 90px 1fr 150px; align-items: center; gap: 10px; margin: 4px 0; }
+.row .label { color: var(--muted); font-size: 13px; text-align: right; }
+.row .stats { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 22px; background: var(--gap); border-radius: 3px; overflow: hidden; }
+.seg.na { background: var(--na); }
+.track.vpn { height: 12px; background: transparent; border: 1px dashed var(--line); }
+.seg { position: absolute; top: 0; bottom: 0; }
+.seg.gap { background: var(--gap); }
+.seg.vpnon { background: var(--vpn); }
+.seg.sel { outline: 2px solid var(--text); outline-offset: -2px; z-index: 2; }
+.axis { position: relative; height: 18px; font-size: 11px; color: var(--muted); }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+#cursor { position: absolute; top: 0; bottom: 18px; width: 1px; background: var(--text); opacity: .35; pointer-events: none; display: none; }
+#tip { position: fixed; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+       padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); display: none; z-index: 10; max-width: 360px; }
+#tip b { display: block; margin-bottom: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 10px; }
+.legend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } .row { grid-template-columns: 70px 1fr; } .row .stats { display: none; } }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover, tbody tr.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.empty { color: var(--muted); padding: 10px 0; }
+code { font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>netdiag</h1>
+    <select id="machine" title="Machine"></select>
+    <div class="ranges" id="ranges">
+      <button data-h="1">1h</button><button data-h="6">6h</button><button data-h="24">24h</button><button data-h="168">7d</button>
+    </div>
+    <div class="spacer"></div>
+    <span class="muted" id="updated"></span>
+  </header>
+
+  <section class="panel"><div id="now">Loading...</div></section>
+
+  <section class="panel">
+    <h2>Timeline</h2>
+    <div id="timeline"></div>
+    <div class="legend">
+      <span><i class="ok"></i>ok</span><span><i class="warn"></i>degraded</span><span><i class="bad"></i>failing</span>
+      <span><i style="background:var(--gap)"></i>no data (asleep / collector off)</span>
+      <span><i style="background:var(--vpn)"></i>VPN on</span>
+    </div>
+  </section>
+
+  <div class="cols">
+    <section class="panel">
+      <h2>Incidents</h2>
+      <div id="incidents"></div>
+    </section>
+    <section class="panel">
+      <h2>Sample detail</h2>
+      <div id="detail" class="empty">Click the timeline or an incident.</div>
+    </section>
+  </div>
+</main>
+<div id="tip"></div>
+
+<script>
+const LAYER_NAMES = { router: "Router", internet: "Internet", dns: "DNS", https: "HTTPS" };
+const BLAME_TEXT = {
+  router: "Router / local network", isp: "ISP or line (no VPN)", vpn: "VPN tunnel",
+  dns: "DNS resolution", https: "Web requests (HTTPS)",
+};
+const BLAME_HINT = {
+  router: "Packets are lost before they leave the house: cable, Wi-Fi, or the router itself.",
+  isp: "The router is fine but the internet beyond it is not: the line or the ISP.",
+  vpn: "The router is fine but traffic through the VPN is not: try another server or protocol, or turn it off.",
+  dns: "Pings work but name lookups fail or crawl: the resolver, or a VPN blocking it.",
+  https: "Everything below works but web requests fail or are slow.",
+};
+const STATUS_WORD = { ok: "ok", warn: "degraded", bad: "failing", na: "not measured" };
+
+let state = { hours: 6, machine: null, data: null, selected: null };
+try { const h = +localStorage.getItem("netdiag.hours"); if (h) state.hours = h; } catch (e) {}
+
+const $ = (id) => document.getElementById(id);
+const t = (iso) => new Date(iso).getTime();
+const fmtTime = (ms, withDate) => new Date(ms).toLocaleString([], withDate
+  ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
+  : { hour: "2-digit", minute: "2-digit" });
+const fmtDur = (s) => s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function load() {
+  const q = new URLSearchParams({ hours: state.hours });
+  if (state.machine) q.set("machine", state.machine);
+  try {
+    const r = await fetch(`/api/data?${q}`);
+    state.data = await r.json();
+    state.machine = state.data.machine;
+    render();
+    $("updated").textContent = `updated ${fmtTime(Date.now())}`;
+  } catch (e) {
+    $("updated").textContent = "server unreachable";
+  }
+}
+
+function render() {
+  const d = state.data;
+  $("machine").innerHTML = d.machines.map((m) => `<option ${m === d.machine ? "selected" : ""}>${esc(m)}</option>`).join("");
+  for (const b of $("ranges").children) b.classList.toggle("on", +b.dataset.h === state.hours);
+  renderNow(d);
+  renderTimeline(d);
+  renderIncidents(d);
+}
+
+function renderNow(d) {
+  const last = d.samples[d.samples.length - 1];
+  if (!last) { $("now").innerHTML = `<span class="dot na"></span>No samples in this range<span class="sub">Is the collector running? <code>python3 netdiag.py --collect --interval 60</code></span>`; return; }
+  const age = (t(d.now) - t(last.ts)) / 1000;
+  const via = last.vpn ? "via VPN" : "direct";
+  if (age > 300) {
+    $("now").innerHTML = `<span class="dot na"></span>Last sample ${fmtDur(age)} ago<span class="sub">Nothing recent: the collector may be stopped or the machine asleep.</span>`;
+  } else if (!last.blame) {
+    $("now").innerHTML = `<span class="dot ok"></span>All layers ok<span class="sub">${via}, ${esc(last.iface || "")}, ${fmtDur(age)} ago</span>`;
+  } else {
+    const worst = Object.values(last.layers).includes("bad") ? "bad" : "warn";
+    const layer = last.blame === "vpn" || last.blame === "isp" ? "internet" : last.blame;
+    $("now").innerHTML = `<span class="dot ${worst}"></span>${esc(BLAME_TEXT[last.blame])} ${STATUS_WORD[worst]}`
+      + `<span class="sub">${esc(last.detail[layer] || "")} &middot; ${via} &middot; ${esc(BLAME_HINT[last.blame])}</span>`;
+  }
+}
+
+function renderTimeline(d) {
+  const end = t(d.now), start = t(d.since), span = end - start;
+  const pct = (ms) => ((ms - start) / span) * 100;
+  const samples = d.samples.map((s) => ({ ...s, t: t(s.ts) }));
+  const gapStarts = new Set(d.gaps.map((g) => g[0]));
+
+  // Each sample colours the stretch until the next sample; the last one gets a typical interval.
+  const typical = samples.length > 1 ? Math.min(...samples.slice(1).map((s, i) => s.t - samples[i].t).filter((x) => x > 0)) : 60000;
+  const spans = samples.map((s, i) => {
+    const next = samples[i + 1];
+    const until = next && !gapStarts.has(s.ts) ? next.t : s.t + typical;
+    return { s, x: pct(Math.max(s.t, start)), w: Math.max(pct(Math.min(until, end)) - pct(Math.max(s.t, start)), 0.08) };
+  });
+  const gapSegs = d.gaps.map(([a, b]) => `<div class="seg gap" style="left:${pct(t(a)) + 0.001}%;width:${pct(t(b)) - pct(t(a))}%" data-gap="${esc(a)}|${esc(b)}"></div>`).join("");
+
+  const counts = (layer) => {
+    const c = { ok: 0, warn: 0, bad: 0 };
+    samples.forEach((s) => { if (c[s.layers[layer]] !== undefined) c[s.layers[layer]]++; });
+    const n = c.ok + c.warn + c.bad;
+    return n ? `${(100 * c.ok / n).toFixed(1)}% ok` + (c.bad ? `, ${c.bad} failing` : "") + (c.warn ? `, ${c.warn} degraded` : "") : "";
+  };
+
+  const vpnRow = `<div class="row"><div class="label">VPN</div><div class="track vpn">${
+    spans.filter((p) => p.s.vpn).map((p) => `<div class="seg vpnon" style="left:${p.x}%;width:${p.w}%"></div>`).join("")
+  }</div><div class="stats">${samples.length ? Math.round(100 * samples.filter((s) => s.vpn).length / samples.length) + "% of samples" : ""}</div></div>`;
+
+  const layerRows = d.layers.map((layer) => `<div class="row"><div class="label">${LAYER_NAMES[layer]}</div><div class="track">${
+    spans.map((p) => `<div class="seg ${p.s.layers[layer]}${state.selected === p.s.id ? " sel" : ""}" data-id="${p.s.id}" style="left:${p.x}%;width:${p.w}%"></div>`).join("")
+  }${gapSegs}</div><div class="stats">${counts(layer)}</div></div>`).join("");
+
+  const ticks = [];
+  const step = [5, 15, 30, 60, 120, 180, 360, 720, 1440].map((m) => m * 60000).find((s) => span / s <= 8);
+  for (let x = Math.ceil(start / step) * step; x <= end; x += step) ticks.push(x);
+  const axis = `<div class="row"><div></div><div class="axis">${
+    ticks.map((x) => `<span style="left:${pct(x)}%">${fmtTime(x, span > 86400000)}</span>`).join("")
+  }</div><div></div></div>`;
+
+  $("timeline").innerHTML = vpnRow + layerRows + axis + `<div id="cursor"></div>`;
+  state.spans = spans;
+}
+
+function sampleAt(clientX) {
+  const track = document.querySelector("#timeline .track:not(.vpn)");
+  if (!track || !state.spans.length) return null;
+  const r = track.getBoundingClientRect();
+  const x = ((clientX - r.left) / r.width) * 100;
+  if (x < 0 || x > 100) return null;
+  return state.spans.find((p) => x >= p.x && x <= p.x + p.w) || null;
+}
+
+$("timeline").addEventListener("mousemove", (e) => {
+  const tip = $("tip"), cursor = $("cursor");
+  const gap = e.target.dataset && e.target.dataset.gap;
+  const hit = gap ? null : sampleAt(e.clientX);
+  if (!hit && !gap) { tip.style.display = "none"; cursor.style.display = "none"; return; }
+  if (gap) {
+    const [a, b] = gap.split("|");
+    tip.innerHTML = `<b>No data</b>${fmtTime(t(a), true)} to ${fmtTime(t(b), true)} (${fmtDur((t(b) - t(a)) / 1000)})<br>Machine asleep or collector off. Not counted as an outage.`;
+  } else {
+    const s = hit.s;
+    tip.innerHTML = `<b>${fmtTime(s.t, true)} &middot; ${s.vpn ? "via VPN" : "direct"}</b>` + state.data.layers.map((l) =>
+      `<div><span class="dot ${s.layers[l]}"></span>${LAYER_NAMES[l]}: ${esc(s.detail[l] || STATUS_WORD[s.layers[l]])}</div>`).join("")
+      + (s.blame ? `<div style="margin-top:4px">Blame: <b style="display:inline">${esc(BLAME_TEXT[s.blame])}</b></div>` : "");
+  }
+  const tl = $("timeline").getBoundingClientRect();
+  cursor.style.display = "block";
+  cursor.style.left = `${e.clientX - tl.left}px`;
+  tip.style.display = "block";
+  const w = tip.offsetWidth;
+  tip.style.left = `${Math.min(e.clientX + 14, innerWidth - w - 8)}px`;
+  tip.style.top = `${e.clientY + 14}px`;
+});
+$("timeline").addEventListener("mouseleave", () => { $("tip").style.display = "none"; $("cursor").style.display = "none"; });
+$("timeline").addEventListener("click", (e) => { const hit = sampleAt(e.clientX); if (hit) select(hit.s.id); });
+
+function renderIncidents(d) {
+  if (!d.incidents.length) { $("incidents").innerHTML = `<div class="empty">No incidents in this range.</div>`; return; }
+  const rows = [...d.incidents].reverse().map((i) => {
+    const dur = (t(i.end) - t(i.start)) / 1000;
+    return `<tr class="click" data-id="${i.sample_ids[0]}"><td>${fmtTime(t(i.start), state.hours > 24)}</td>`
+      + `<td>${dur ? fmtDur(dur) : "1 sample"}</td><td><span class="dot ${i.worst}"></span>${esc(BLAME_TEXT[i.blame])}</td>`
+      + `<td>${i.sample_ids.length}</td></tr>`;
+  }).join("");
+  $("incidents").innerHTML = `<table><thead><tr><th>Start</th><th>Lasted</th><th>Where</th><th>Samples</th></tr></thead><tbody>${rows}</tbody></table>`;
+  for (const tr of $("incidents").querySelectorAll("tr.click")) tr.onclick = () => select(+tr.dataset.id);
+}
+
+async function select(id) {
+  state.selected = id;
+  renderTimeline(state.data);
+  const r = await fetch(`/api/sample/${id}`);
+  if (!r.ok) return;
+  const s = await r.json();
+  const fmtProbe = (p) => {
+    if (p.kind === "ping") return p.ok ? `${p.loss_pct}% loss, ${p.ms} ms avg` : "no reply";
+    if (p.kind === "dns") return p.ok ? `${p.ms} ms &rarr; ${esc(p.extra.answer || "")}` : `no answer (${p.ms} ms)`;
+    const x = p.extra;
+    return p.ok ? `${p.ms} ms (dns ${x.dns_ms ?? "-"}, connect ${x.connect_ms ?? "-"}, tls ${x.tls_ms ?? "-"}, first byte ${x.ttfb_ms ?? "-"})` : `failed (HTTP ${x.code})`;
+  };
+  const target = (p) => p.kind === "http" ? "google.com/generate_204" : p.target === s.gateway ? `${p.target} (router)` : p.target;
+  $("detail").className = "";
+  $("detail").innerHTML = `<div class="muted" style="margin-bottom:8px">${fmtTime(t(s.ts), true)} &middot; ${esc(s.machine)} &middot; ${esc(s.iface || "")}`
+    + `${s.ssid ? ` &middot; ${esc(s.ssid)} ${s.signal_pct}%` : ""} &middot; ${s.vpn ? "VPN on" : "VPN off"}</div>`
+    + `<table><thead><tr><th>Probe</th><th>Target</th><th>Result</th></tr></thead><tbody>${
+      s.probes.map((p) => `<tr><td><span class="dot ${p.ok ? "ok" : "bad"}"></span>${p.kind}</td><td>${esc(target(p))}</td><td>${fmtProbe(p)}</td></tr>`).join("")
+    }</tbody></table>`;
+}
+
+$("ranges").addEventListener("click", (e) => {
+  const h = +e.target.dataset.h; if (!h) return;
+  state.hours = h;
+  try { localStorage.setItem("netdiag.hours", h); } catch (err) {}
+  load();
+});
+$("machine").addEventListener("change", (e) => { state.machine = e.target.value; state.selected = null; load(); });
+
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

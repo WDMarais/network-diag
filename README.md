@@ -15,6 +15,7 @@ python3 netdiag.py --watch 30  # re-run every 30 seconds
 python3 netdiag.py --fast      # fewer pings, quicker results
 python3 netdiag.py --collect   # record one sample of every layer to SQLite
 python3 netdiag.py --collect --interval 60   # keep recording (Ctrl-C to stop)
+python3 netdiag.py --serve     # dashboard of collected samples on http://localhost:8080
 ```
 
 `--collect` stores to `~/.local/share/netdiag/netdiag.db` (override with `--db`).
@@ -22,6 +23,11 @@ Each sample records pings to the gateway and public IPs, the system resolver
 plus every configured DNS server, and one HTTPS request split into DNS /
 connect / TLS / first-byte times, tagged with VPN state, interface and Wi-Fi.
 `scripts/netdiag-collect.service` runs it as a systemd user service.
+
+`--serve` shows a per-layer timeline (router, internet, DNS, HTTPS, plus VPN
+state), an incident list that names the layer to blame, and the raw probes
+behind any sample. Gaps with no samples are shown as "no data", not outages.
+`--host 0.0.0.0` makes it reachable from other devices on the network.
 
 ## Structure
 

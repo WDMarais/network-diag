@@ -1,6 +1,6 @@
 import re
 import unittest
-from netdiag import display as d
+from netutils import display as d
 
 
 def strip_ansi(s: str) -> str:

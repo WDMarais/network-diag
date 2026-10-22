@@ -1,5 +1,5 @@
 import unittest
-from netdiag.parsers.wifi import _parse_netsh_interfaces, _parse_netsh_networks
+from netutils.parsers.wifi import _parse_netsh_interfaces, _parse_netsh_networks
 
 INTERFACES_CONNECTED = """\
 There is 1 interface on the system:

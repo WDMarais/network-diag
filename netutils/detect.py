@@ -43,8 +43,8 @@ def run(cmd_windows: list[str], cmd_linux: list[str], timeout: int = 15) -> str:
         )
     """
     if IS_WINDOWS_STACK:
-        from netdiag import win
+        from netutils import win
         return win.run(cmd_windows, timeout=timeout)
     else:
-        from netdiag import nix
+        from netutils import nix
         return nix.run(cmd_linux, timeout=timeout)

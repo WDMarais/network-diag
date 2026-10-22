@@ -2,10 +2,10 @@ import json
 import sqlite3
 import unittest
 import unittest.mock
-from netdiag.collect import (
+from netutils.collect import (
     Probe, Sample, _SCHEMA, _parse_curl_timing, vpn_active, open_db, store, summary_line,
 )
-from netdiag.models import Adapter, AdaptersResult
+from netutils.models import Adapter, AdaptersResult
 
 URL = "https://www.google.com/generate_204"
 

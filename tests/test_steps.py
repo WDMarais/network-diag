@@ -1,7 +1,7 @@
 import unittest
-from netdiag.models import TraceResult, Hop
-from netdiag.models import Guidance
-from netdiag.steps import (
+from netutils.models import TraceResult, Hop
+from netutils.models import Guidance
+from netutils.steps import (
     for_no_adapter, for_no_ip, for_gateway_unreachable,
     for_internet_unreachable, for_dns_failed, for_degraded,
 )

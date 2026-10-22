@@ -1,5 +1,5 @@
 import unittest
-from netdiag.checks import _parse_windows_ping, _parse_linux_ping, _parse_nslookup, _parse_tracert, _parse_traceroute
+from netutils.checks import _parse_windows_ping, _parse_linux_ping, _parse_nslookup, _parse_tracert, _parse_traceroute
 
 # ── Windows ping fixtures ─────────────────────────────────────────────────────
 
@@ -313,9 +313,9 @@ if __name__ == "__main__":
 
 # ── System resolver / candidate servers ───────────────────────────────────────
 
-from netdiag.checks import _parse_first_ipv4
-from netdiag.diagnose import _dns_candidates
-from netdiag.models import Adapter, AdaptersResult
+from netutils.checks import _parse_first_ipv4
+from netutils.diagnose import _dns_candidates
+from netutils.models import Adapter, AdaptersResult
 
 GETENT_AHOSTSV4 = """\
 142.251.47.14   STREAM google.com

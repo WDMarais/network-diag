@@ -1,5 +1,5 @@
 import unittest
-from netdiag.parsers.adapters import _parse_ipconfig
+from netutils.parsers.adapters import _parse_ipconfig
 
 # Trimmed but representative ipconfig /all fixture
 IPCONFIG_FIXTURE = """\
@@ -91,7 +91,7 @@ class TestParseIpconfig(unittest.TestCase):
         self.assertIsNone(nord.gateway)
 
     def test_apipa_detection(self):
-        from netdiag.models import Adapter
+        from netutils.models import Adapter
         a = Adapter(name="test", ip="169.254.1.1")
         self.assertTrue(a.is_apipa())
         a.ip = "192.168.1.1"

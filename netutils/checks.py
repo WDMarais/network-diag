@@ -13,8 +13,8 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
-from netdiag import detect
-from netdiag.models import PingResult, DnsResult, TraceResult, Hop, PmtuResult
+from netutils import detect
+from netutils.models import PingResult, DnsResult, TraceResult, Hop, PmtuResult
 
 
 # ── Ping ─────────────────────────────────────────────────────────────────────
@@ -338,7 +338,7 @@ def probe_pmtu(host: str = "8.8.8.8", iface: Optional[str] = None) -> PmtuResult
 
 
 def _probe_pmtu_linux(host: str, iface: Optional[str]) -> PmtuResult:
-    from netdiag import nix
+    from netutils import nix
 
     result = PmtuResult(host=host)
 
@@ -367,7 +367,7 @@ def _probe_pmtu_linux(host: str, iface: Optional[str]) -> PmtuResult:
 
 
 def _probe_pmtu_windows(host: str) -> PmtuResult:
-    from netdiag import win
+    from netutils import win
 
     result = PmtuResult(host=host)
     result.configured_mtu = _parse_subinterface_mtu_windows(

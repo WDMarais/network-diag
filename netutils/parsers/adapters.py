@@ -6,8 +6,8 @@ Linux:        parses ip addr show + ip route
 """
 
 import re
-from netdiag import detect
-from netdiag.models import Adapter, AdaptersResult
+from netutils import detect
+from netutils.models import Adapter, AdaptersResult
 
 _SKIP = {"WSL", "Wi-Fi Direct", "Loopback"}
 

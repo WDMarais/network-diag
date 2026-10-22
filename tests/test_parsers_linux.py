@@ -1,6 +1,6 @@
 import unittest
-from netdiag.parsers.adapters import _parse_ip_addr
-from netdiag.parsers.wifi import (
+from netutils.parsers.adapters import _parse_ip_addr
+from netutils.parsers.wifi import (
     _find_wlan_iface, _parse_iw_link, _parse_iw_scan,
     _rssi_to_pct, _freq_to_band_channel,
 )

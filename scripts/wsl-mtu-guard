@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Keep a WSL virtual interface at a configured MTU across host-network resets.
+set -euo pipefail
+
+mtu="${WSL_MTU:-1350}"
+iface="${WSL_MTU_INTERFACE:-eth0}"
+
+apply_mtu() {
+  if ip link show dev "$iface" >/dev/null 2>&1; then
+    current="$(ip -o link show dev "$iface" | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
+    if [[ "$current" != "$mtu" ]]; then
+      ip link set dev "$iface" mtu "$mtu"
+      logger -t wsl-mtu-guard "set $iface MTU to $mtu"
+    fi
+  fi
+}
+
+apply_mtu
+ip monitor link | while IFS= read -r event; do
+  case "$event" in
+    *"$iface:"*|*"$iface "*) apply_mtu ;;
+  esac
+done

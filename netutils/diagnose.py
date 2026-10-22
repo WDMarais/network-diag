@@ -15,14 +15,14 @@ import dataclasses
 from datetime import datetime
 from typing import Optional
 
-from netdiag import detect, checks, steps
-from netdiag import display as d
-from netdiag.models import (
+from netutils import detect, checks, steps
+from netutils import display as d
+from netutils.models import (
     Adapter, AdaptersResult, WifiIfaceResult, NetworksResult,
     PingResult, DnsResult, TraceResult, PmtuResult, DiagnosticReport,
 )
-from netdiag.parsers import adapters as adapters_parser
-from netdiag.parsers import wifi as wifi_parser
+from netutils.parsers import adapters as adapters_parser
+from netutils.parsers import wifi as wifi_parser
 
 
 # ── Thresholds ────────────────────────────────────────────────────────────────

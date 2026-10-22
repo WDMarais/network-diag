@@ -1,6 +1,10 @@
-# netdiag
+# network-utils
 
-Offline-first network diagnostic tool for WSL2/Windows.
+Offline-first network diagnostics and host-network utilities for WSL2/Windows.
+
+The main `netdiag.py` command remains the layered connectivity diagnostic;
+the `netutils` package is the shared implementation namespace, with room for
+operational helpers such as the WSL MTU guard.
 
 Runs layered connectivity checks (adapter → IP → gateway → internet → DNS),
 surfaces what's broken and why, and gives actionable fix steps that work
@@ -29,10 +33,34 @@ state), an incident list that names the layer to blame, and the raw probes
 behind any sample. Gaps with no samples are shown as "no data", not outages.
 `--host 0.0.0.0` makes it reachable from other devices on the network.
 
+### WSL MTU guard
+
+If WSL's virtual interface is reset by a VPN, sleep/wake, or a Windows
+networking restart, its MTU can return to 1500 and cause PMTU black holes.
+The optional guard watches for those resets and reapplies a safe MTU (1350 by
+default). It is generic WSL maintenance and is independent of any application.
+
+Install it from WSL:
+
+```bash
+sudo install -o root -g root -m 0755 scripts/wsl-mtu-guard /usr/local/sbin/wsl-mtu-guard
+sudo install -o root -g root -m 0644 scripts/wsl-mtu-guard.service /etc/systemd/system/wsl-mtu-guard.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now wsl-mtu-guard.service
+```
+
+Override the defaults with `WSL_MTU` and `WSL_MTU_INTERFACE` in the service if
+your path requires a different value or interface. Check it with:
+
+```bash
+ip -o link show dev eth0
+systemctl --no-pager status wsl-mtu-guard.service
+```
+
 ## Structure
 
 ```
-netdiag/
+netutils/
   win.py          subprocess wrapper for Windows executables from WSL2
   display.py      colour helpers and ANSI formatting
   parsers/
@@ -56,4 +84,4 @@ python3 -m unittest discover -s tests -t . -v
 ```
 
 `-s tests` sets the search directory; `-t .` sets the top-level directory added
-to `sys.path`, making the `netdiag` package importable without installation.
+to `sys.path`, making the `netutils` package importable without installation.

@@ -15,7 +15,7 @@ import pathlib
 import sys
 import time
 
-from netdiag import collect, diagnose, serve
+from netutils import collect, diagnose, serve
 
 _GLOSSARY = pathlib.Path(__file__).parent / "docs" / "glossary.md"
 

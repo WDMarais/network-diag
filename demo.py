@@ -7,7 +7,7 @@ import sys, os
 sys.path.insert(0, os.path.dirname(__file__))
 
 # ── display.py ────────────────────────────────────────────────────────────────
-from netdiag.display import ok, warn, err, signal, loss, latency, rssi, bar, bold, dim
+from netutils.display import ok, warn, err, signal, loss, latency, rssi, bar, bold, dim
 
 print(bar())
 print(bold("  display.py"))
@@ -34,8 +34,8 @@ print("  ", dim("secondary info looks like this"))
 print()
 
 # ── detect.py + win.py / nix.py ───────────────────────────────────────────────
-from netdiag import detect
-from netdiag.win import run as win_run
+from netutils import detect
+from netutils.win import run as win_run
 
 print(bar())
 print(bold("  detect.py + win.py / nix.py"))

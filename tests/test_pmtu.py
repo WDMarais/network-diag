@@ -1,10 +1,10 @@
 import unittest
-from netdiag.checks import (
+from netutils.checks import (
     _search_path_mtu, _finish_pmtu, _parse_iface_linux, _parse_iface_mtu_linux,
     _df_ping_passed_linux, _df_ping_passed_windows, _parse_subinterface_mtu_windows,
 )
-from netdiag.models import PmtuResult
-from netdiag.steps import for_mtu_blackhole
+from netutils.models import PmtuResult
+from netutils.steps import for_mtu_blackhole
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 

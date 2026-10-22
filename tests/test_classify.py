@@ -1,8 +1,8 @@
 import unittest
-from netdiag import classify
-from netdiag.classify import OK, WARN, BAD, NA, judge, incidents, gaps
-from netdiag.collect import Probe, Sample, open_db, store
-from netdiag import serve
+from netutils import classify
+from netutils.classify import OK, WARN, BAD, NA, judge, incidents, gaps
+from netutils.collect import Probe, Sample, open_db, store
+from netutils import serve
 
 GW = "192.168.0.1"
 

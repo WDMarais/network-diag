@@ -11,7 +11,7 @@ do offline — so the offline-useful steps stay visible and uncluttered.
 """
 
 from typing import Optional
-from netdiag.models import TraceResult, PmtuResult, Guidance
+from netutils.models import TraceResult, PmtuResult, Guidance
 
 
 # ── Guidance functions ────────────────────────────────────────────────────────

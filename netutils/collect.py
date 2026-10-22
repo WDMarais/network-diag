@@ -26,11 +26,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from netdiag import checks, detect
-from netdiag.diagnose import _dns_candidates, _primary_adapter, _VPN_NAMES
-from netdiag.models import AdaptersResult
-from netdiag.parsers import adapters as adapters_parser
-from netdiag.parsers import wifi as wifi_parser
+from netutils import checks, detect
+from netutils.diagnose import _dns_candidates, _primary_adapter, _VPN_NAMES
+from netutils.models import AdaptersResult
+from netutils.parsers import adapters as adapters_parser
+from netutils.parsers import wifi as wifi_parser
 
 
 DEFAULT_DB      = Path.home() / ".local" / "share" / "netdiag" / "netdiag.db"

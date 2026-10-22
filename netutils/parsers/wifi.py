@@ -13,8 +13,8 @@ Linux:
 
 import re
 from typing import Optional
-from netdiag import detect
-from netdiag.models import (
+from netutils import detect
+from netutils.models import (
     WifiIface, WifiIfaceResult,
     BssidInfo, Network, NetworksResult,
 )

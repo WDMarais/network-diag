@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep WSL virtual interface MTU at a configured value
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/wsl-mtu-guard
+Restart=always
+RestartSec=2
+Environment=WSL_MTU=1350
+
+[Install]
+WantedBy=multi-user.target

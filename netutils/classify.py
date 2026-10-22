@@ -80,6 +80,7 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
         layers["router"] = _loss_status(gw["loss_pct"], gw["ok"])
         detail["router"] = f"{gw['loss_pct'] or 0:.0f}% loss" if gw["ok"] else "unreachable"
 
+    http = next((p for p in probes if p["kind"] == "http"), None)
     if pub:
         statuses = []
         for p in pub:
@@ -91,6 +92,12 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
         detail["internet"] = ", ".join(
             f"{p['target']} {p['loss_pct'] or 0:.0f}%/{p['ms'] or 0:.0f}ms" if p["ok"] else f"{p['target']} down"
             for p in pub)
+        # ICMP is useful evidence but is commonly filtered.  A successful
+        # HTTPS probe is stronger evidence that the internet is reachable; do
+        # not report an ISP outage merely because public pings are blocked.
+        if http and http["ok"] and layers["internet"] == BAD:
+            layers["internet"] = WARN if http["ms"] and http["ms"] > _HTTPS_WARN else OK
+            detail["internet"] += "; ICMP unavailable, HTTPS reachable"
 
     system = next((p for p in probes if p["kind"] == "dns" and p["target"] == "system"), None)
     if system:
@@ -104,7 +111,6 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
         detail["dns"] = ("failed" if not system["ok"] else f"{system['ms']:.0f}ms") + \
                         (f"; no answer from {', '.join(failed)}" if failed else "")
 
-    http = next((p for p in probes if p["kind"] == "http"), None)
     if http:
         if not http["ok"]:
             layers["https"] = BAD

@@ -40,11 +40,16 @@ class TestJudge(unittest.TestCase):
     def test_public_loss_without_vpn_blames_isp(self):
         self.assertEqual(_j(pub_loss=30.0).blame, "isp")
 
+    def test_public_icmp_loss_with_https_reachable_is_not_isp_failure(self):
+        j = _j(pub_loss=100.0, http_ok=True)
+        self.assertEqual(j.layers["internet"], OK)
+        self.assertIsNone(j.blame)
+
     def test_loss_thresholds(self):
         self.assertEqual(_j(pub_loss=10.0).layers["internet"], OK)
         self.assertEqual(_j(pub_loss=20.0).layers["internet"], WARN)
-        self.assertEqual(_j(pub_loss=50.0).layers["internet"], BAD)
-        self.assertEqual(_j(pub_ok=False, pub_loss=100.0).layers["internet"], BAD)
+        self.assertEqual(_j(pub_loss=50.0, http_ok=False).layers["internet"], BAD)
+        self.assertEqual(_j(pub_ok=False, pub_loss=100.0, http_ok=False).layers["internet"], BAD)
 
     def test_high_rtt_is_warn(self):
         self.assertEqual(_j(pub_ms=400.0).layers["internet"], WARN)
@@ -71,7 +76,7 @@ def _series(spec, start_min=0, step_s=30):
     for i, (loss, vpn) in enumerate(spec):
         total = start_min * 60 + i * step_s
         ts = f"2026-10-19T20:{total // 60:02d}:{total % 60:02d}+00:00"
-        out.append(_j(ts=ts, vpn=vpn, sid=len(out) + 1, pub_loss=loss))
+        out.append(_j(ts=ts, vpn=vpn, sid=len(out) + 1, pub_loss=loss, http_ok=loss < 50))
     return out
 
 

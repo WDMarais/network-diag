@@ -11,6 +11,7 @@ The database is opened per request, so the collector can keep writing to it.
 """
 
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 from netutils import classify
 
 _PAGE = Path(__file__).parent / "web" / "index.html"
+_GUARD_STATUS = Path("/run/wsl-mtu-guard.status")
 
 
 def data(conn, hours: float, machine=None, location=None) -> dict:
@@ -61,6 +63,33 @@ def sample(conn, sample_id: int) -> dict:
     return {**dict(zip(cols, row)), "probes": probes}
 
 
+def _collector_running() -> bool:
+    """Return whether a netdiag collection process is visible locally."""
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            raw = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except (OSError, UnicodeError):
+            continue
+        if "netdiag.py" in raw and "--collect" in raw:
+            return True
+    return False
+
+
+def system_status() -> dict:
+    guard = {"available": False}
+    try:
+        values = {}
+        for line in _GUARD_STATUS.read_text().splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                values[key] = value
+        if values:
+            guard = {"available": True, **values}
+    except OSError:
+        pass
+    return {"collector": {"running": _collector_running()}, "mtu_guard": guard, "pid": os.getpid()}
+
+
 def _handler(db_path):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -74,6 +103,8 @@ def _handler(db_path):
                         body = data(conn, float(q.get("hours", ["6"])[0]), q.get("machine", [None])[0],
                                     q.get("location", [None])[0] or None)
                     return self._json(body)
+                if url.path == "/api/system":
+                    return self._json(system_status())
                 if url.path.startswith("/api/sample/"):
                     with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as conn:
                         body = sample(conn, int(url.path.rsplit("/", 1)[1]))

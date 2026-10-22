@@ -84,6 +84,11 @@ code { font-size: 12px; }
   <section class="panel"><div id="now">Loading...</div></section>
 
   <section class="panel">
+    <h2>Local services</h2>
+    <div id="system-status" class="empty">Loading...</div>
+  </section>
+
+  <section class="panel">
     <h2>Timeline</h2>
     <div id="timeline"></div>
     <div class="legend">
@@ -173,6 +178,24 @@ function renderNow(d) {
     $("now").innerHTML = `<span class="dot ${worst}"></span>${esc(BLAME_TEXT[last.blame])} ${STATUS_WORD[worst]}`
       + `<span class="sub">${esc(last.detail[layer] || "")} &middot; ${via} &middot; ${esc(BLAME_HINT[last.blame])}</span>`;
   }
+}
+
+function renderSystem(s) {
+  const collector = s.collector && s.collector.running;
+  const c = `<span class="dot ${collector ? "ok" : "na"}"></span><b>Collector:</b> ${collector ? "running" : "not running"}`
+    + (collector ? "" : ` <span class="muted">&mdash; start with <code>python3 netdiag.py --collect --interval 60</code></span>`);
+  const g = s.mtu_guard || {};
+  let guard;
+  if (!g.available) {
+    guard = `<span class="dot na"></span><b>WSL MTU guard:</b> unavailable <span class="muted">&mdash; is the systemd service installed?</span>`;
+  } else {
+    const mode = g.mode || "unknown";
+    const same = g.current_mtu === g.desired_mtu;
+    const state = mode === "enforce" && same ? "ok" : mode === "observe" ? "warn" : "na";
+    guard = `<span class="dot ${state}"></span><b>WSL MTU guard:</b> ${esc(mode)}`
+      + ` <span class="muted">&mdash; ${esc(g.interface || "?")} current ${esc(g.current_mtu || "?")}, desired ${esc(g.desired_mtu || "?")}, updated ${esc(g.updated_at || "?")}</span>`;
+  }
+  $("system-status").innerHTML = `<div>${c}</div><div style="margin-top:6px">${guard}</div>`;
 }
 
 function renderTimeline(d) {
@@ -294,7 +317,13 @@ $("machine").addEventListener("change", (e) => { state.machine = e.target.value;
 $("location").addEventListener("change", (e) => { state.location = e.target.value; state.selected = null; load(); });
 
 load();
+async function loadSystem() {
+  try { renderSystem(await (await fetch("/api/system")).json()); }
+  catch (e) { $("system-status").textContent = "local service status unavailable"; }
+}
+loadSystem();
 setInterval(load, 60000);
+setInterval(loadSystem, 10000);
 </script>
 </body>
 </html>

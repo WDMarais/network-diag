@@ -87,6 +87,24 @@ def system_status() -> dict:
             guard = {"available": True, **values}
     except OSError:
         pass
+    if not guard["available"]:
+        # The status file is written by the optional privileged watcher.  Still
+        # expose the kernel's current value when the watcher is absent or has
+        # not started, rather than claiming that the interface is unavailable.
+        for iface_path in (Path("/sys/class/net/eth0/mtu"),):
+            try:
+                guard = {
+                    "available": True,
+                    "mode": "not reporting",
+                    "interface": iface_path.parent.name,
+                    "current_mtu": iface_path.read_text().strip(),
+                    "desired_mtu": "1350",
+                    "updated_at": None,
+                    "source": "kernel",
+                }
+                break
+            except OSError:
+                pass
     return {"collector": {"running": _collector_running()}, "mtu_guard": guard, "pid": os.getpid()}
 
 

@@ -114,12 +114,12 @@ code { font-size: 12px; }
 <script>
 const LAYER_NAMES = { router: "Router", internet: "Internet", dns: "DNS", https: "HTTPS" };
 const BLAME_TEXT = {
-  router: "Router / local network", isp: "ISP or line (no VPN)", vpn: "VPN tunnel",
+  router: "Router / local network", isp: "External reachability (ICMP)", vpn: "VPN tunnel",
   dns: "DNS resolution", https: "Web requests (HTTPS)",
 };
 const BLAME_HINT = {
   router: "Packets are lost before they leave the house: cable, Wi-Fi, or the router itself.",
-  isp: "The router is fine but the internet beyond it is not: the line or the ISP.",
+  isp: "Public ICMP probes failed. This does not by itself prove an ISP fault; some networks block ping.",
   vpn: "The router is fine but traffic through the VPN is not: try another server or protocol, or turn it off.",
   dns: "Pings work but name lookups fail or crawl: the resolver, or a VPN blocking it.",
   https: "Everything below works but web requests fail or are slow.",
@@ -193,7 +193,8 @@ function renderSystem(s) {
     const same = g.current_mtu === g.desired_mtu;
     const state = mode === "enforce" && same ? "ok" : mode === "observe" ? "warn" : "na";
     guard = `<span class="dot ${state}"></span><b>WSL MTU guard:</b> ${esc(mode)}`
-      + ` <span class="muted">&mdash; ${esc(g.interface || "?")} current ${esc(g.current_mtu || "?")}, desired ${esc(g.desired_mtu || "?")}, updated ${esc(g.updated_at || "?")}</span>`;
+      + ` <span class="muted">&mdash; ${esc(g.interface || "?")} current ${esc(g.current_mtu || "?")}, desired ${esc(g.desired_mtu || "?")}`
+      + `${g.updated_at ? `, updated ${esc(g.updated_at)}` : ""}</span>`;
   }
   $("system-status").innerHTML = `<div>${c}</div><div style="margin-top:6px">${guard}</div>`;
 }

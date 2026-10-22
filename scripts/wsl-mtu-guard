@@ -4,15 +4,32 @@ set -euo pipefail
 
 mtu="${WSL_MTU:-1350}"
 iface="${WSL_MTU_INTERFACE:-eth0}"
+mode="${WSL_MTU_MODE:-enforce}"
+status_file="${WSL_MTU_STATUS_FILE:-/run/wsl-mtu-guard.status}"
+
+case "$mode" in
+  disabled|observe|enforce) ;;
+  *) echo "invalid WSL_MTU_MODE: $mode" >&2; exit 2 ;;
+esac
+
+write_status() {
+  current="unknown"
+  if ip link show dev "$iface" >/dev/null 2>&1; then
+    current="$(ip -o link show dev "$iface" | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
+  fi
+  printf 'mode=%s\ninterface=%s\ncurrent_mtu=%s\ndesired_mtu=%s\nupdated_at=%s\n' \
+    "$mode" "$iface" "$current" "$mtu" "$(date -Is)" > "$status_file"
+}
 
 apply_mtu() {
   if ip link show dev "$iface" >/dev/null 2>&1; then
     current="$(ip -o link show dev "$iface" | sed -n 's/.* mtu \([0-9]*\).*/\1/p')"
-    if [[ "$current" != "$mtu" ]]; then
+    if [[ "$mode" == enforce && "$current" != "$mtu" ]]; then
       ip link set dev "$iface" mtu "$mtu"
       logger -t wsl-mtu-guard "set $iface MTU to $mtu"
     fi
   fi
+  write_status
 }
 
 apply_mtu

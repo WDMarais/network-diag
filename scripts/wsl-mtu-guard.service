@@ -9,6 +9,7 @@ ExecStart=/usr/local/sbin/wsl-mtu-guard
 Restart=always
 RestartSec=2
 Environment=WSL_MTU=1350
+Environment=WSL_MTU_MODE=enforce
 
 [Install]
 WantedBy=multi-user.target

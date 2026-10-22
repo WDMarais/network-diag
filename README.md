@@ -37,8 +37,11 @@ behind any sample. Gaps with no samples are shown as "no data", not outages.
 
 If WSL's virtual interface is reset by a VPN, sleep/wake, or a Windows
 networking restart, its MTU can return to 1500 and cause PMTU black holes.
-The optional guard watches for those resets and reapplies a safe MTU (1350 by
+The optional guard watches for those resets and can reapply a safe MTU (1350 by
 default). It is generic WSL maintenance and is independent of any application.
+Its mode is controlled with `WSL_MTU_MODE`: `enforce` (default), `observe`, or
+`disabled`. A small status file at `/run/wsl-mtu-guard.status` is suitable for
+local dashboards to read without granting them network privileges.
 
 Install it from WSL:
 
@@ -49,12 +52,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now wsl-mtu-guard.service
 ```
 
-Override the defaults with `WSL_MTU` and `WSL_MTU_INTERFACE` in the service if
-your path requires a different value or interface. Check it with:
+Override the defaults with `WSL_MTU`, `WSL_MTU_INTERFACE`, and
+`WSL_MTU_MODE` in the service if your path requires a different value,
+interface, or operating mode. Check it with:
 
 ```bash
 ip -o link show dev eth0
 systemctl --no-pager status wsl-mtu-guard.service
+cat /run/wsl-mtu-guard.status
 ```
 
 ## Structure

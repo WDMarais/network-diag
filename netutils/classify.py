@@ -107,9 +107,12 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
             layers["dns"] = WARN
         else:
             layers["dns"] = OK
-        failed = [p["target"] for p in probes if p["kind"] == "dns" and p["target"] != "system" and not p["ok"]]
+        silent = [p for p in probes if p["kind"] == "dns" and p["target"] != "system" and not p["ok"]]
+        blocked = [p["target"] for p in silent if p.get("extra", {}).get("blocked_on_windows")]
+        failed = [p["target"] for p in silent if p["target"] not in blocked]
         detail["dns"] = ("failed" if not system["ok"] else f"{system['ms']:.0f}ms") + \
-                        (f"; no answer from {', '.join(failed)}" if failed else "")
+                        (f"; no answer from {', '.join(failed)}" if failed else "") + \
+                        (f"; blocked on Windows: {', '.join(blocked)}" if blocked else "")
 
     if http:
         if not http["ok"]:

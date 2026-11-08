@@ -280,6 +280,8 @@ def _render_connectivity(report: DiagnosticReport) -> None:
     for s in report.dns_servers:
         if s.resolved:
             print(f"  {d.ok(f'  via {s.server:<15} {s.elapsed_ms}ms')}")
+        elif s.blocked_on_windows:
+            print(f"  {d.dim(f'·    via {s.server:<15} blocked on Windows (VPN leak protection?)')}")
         else:
             took = f" ({s.elapsed_ms}ms)" if s.elapsed_ms is not None else ""
             print(f"  {d.warn(f'  via {s.server:<15} no answer{took}')}")

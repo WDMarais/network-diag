@@ -13,7 +13,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
-from netutils import detect
+from netutils import detect, nix
 from netutils.models import PingResult, DnsResult, TraceResult, Hop, PmtuResult
 
 
@@ -137,6 +137,10 @@ def probe_dns_servers(host: str, servers: list[str]) -> list[DnsResult]:
     """Query every server in parallel; results come back in the order given."""
     if not servers:
         return []
+    if detect.PLATFORM == "wsl2":
+        results = _resolve_in_powershell(host, servers)
+        silent = [r.server for r in results if not r.resolved]
+        return _mark_blocked(results, _ask_from_linux(host, silent))
     if detect.IS_WINDOWS_STACK:
         return _resolve_in_powershell(host, servers)
     with ThreadPoolExecutor(max_workers=len(servers)) as pool:
@@ -156,6 +160,25 @@ def _resolve_in_powershell(host: str, servers: list[str]) -> list[DnsResult]:
                                   _ps_dns_script(host, servers)],
                      cmd_linux=[], timeout=_PS_DNS_CAP)
     return _parse_ps_dns(host, servers, raw)
+
+
+def _ask_from_linux(host: str, servers: list[str]) -> dict[str, DnsResult]:
+    """WSL only: ask servers from the Linux side, which the Windows firewall doesn't filter."""
+    if not servers:
+        return {}
+    def ask(server: str) -> DnsResult:
+        raw = nix.run(["nslookup", "-timeout=2", "-retry=1", host, server], timeout=6)
+        return _parse_nslookup(host, raw)
+    with ThreadPoolExecutor(max_workers=len(servers)) as pool:
+        return dict(zip(servers, pool.map(ask, servers)))
+
+
+def _mark_blocked(results: list[DnsResult], from_linux: dict[str, DnsResult]) -> list[DnsResult]:
+    """A server silent from Windows that answers from Linux is blocked, not dead."""
+    for r in results:
+        if not r.resolved and r.server in from_linux and from_linux[r.server].resolved:
+            r.blocked_on_windows = True
+    return results
 
 
 def _ps_dns_script(host: str, servers: list[str]) -> str:

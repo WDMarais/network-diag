@@ -128,6 +128,9 @@ class DnsResult:
     server: Optional[str] = None            # resolver that was asked (None = system resolver)
     elapsed_ms: Optional[int] = None
     warnings: list[str] = field(default_factory=list)
+    # WSL: Windows got no answer but Linux did, so the Windows firewall (a VPN's
+    # DNS leak protection) drops it; the server itself is alive.
+    blocked_on_windows: bool = False
 
 
 @dataclass

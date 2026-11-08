@@ -135,7 +135,10 @@ def vpn_active(adapters: AdaptersResult) -> bool:
 
 
 def _dns_probe(r, target: str) -> Probe:
-    return Probe("dns", target, r.resolved, r.elapsed_ms, extra={"answer": r.address} if r.address else {})
+    extra = {"answer": r.address} if r.address else {}
+    if r.blocked_on_windows:
+        extra["blocked_on_windows"] = True
+    return Probe("dns", target, r.resolved, r.elapsed_ms, extra=extra)
 
 
 # ── HTTP timing ───────────────────────────────────────────────────────────────

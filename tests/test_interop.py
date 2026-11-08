@@ -9,6 +9,8 @@ import unittest
 from unittest import mock
 
 from netutils import detect, diagnose
+from netutils.checks import _parse_ps_dns, _parse_windows_ping
+from netutils.parsers.adapters import _parse_ipconfig
 
 from tests.test_checks import WIN_PING_ALL_LOST, WIN_PING_OK
 from tests.test_parsers_adapters import IPCONFIG_FIXTURE
@@ -54,6 +56,28 @@ class TestTodaysVerdicts(unittest.TestCase):
     def test_empty_powershell_reads_as_dns_down(self):
         r = _diagnose({"powershell.exe": ""})
         self.assertEqual((r.status, r.failure_layer), ("offline", "dns"))
+
+
+class TestEmptyOutputIsMarked(unittest.TestCase):
+    """A Windows tool that printed nothing leaves `no_output` on its result: no output is
+    no evidence either way, unlike output that reports a failure."""
+
+    def test_empty_ipconfig(self):
+        self.assertTrue(_parse_ipconfig("").no_output)
+        self.assertFalse(_parse_ipconfig(IPCONFIG_FIXTURE).no_output)
+
+    def test_empty_ping(self):
+        self.assertTrue(_parse_windows_ping("8.8.8.8", "").no_output)
+        self.assertFalse(_parse_windows_ping("8.8.8.8", WIN_PING_ALL_LOST).no_output)
+
+    def test_empty_powershell(self):
+        rs = _parse_ps_dns("google.com", ["system", "1.1.1.1"], "")
+        self.assertEqual([r.no_output for r in rs], [True, True])
+
+    def test_powershell_that_answered_for_some_servers(self):
+        # One line missing is that query timing out, not interop failing.
+        rs = _parse_ps_dns("google.com", ["system", "1.1.1.1"], PS_SYSTEM_OK)
+        self.assertEqual([r.no_output for r in rs], [False, False])
 
 
 if __name__ == "__main__":

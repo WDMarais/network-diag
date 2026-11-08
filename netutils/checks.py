@@ -48,6 +48,7 @@ def _parse_windows_ping(host: str, raw: str) -> PingResult:
 
     if not raw.strip():
         result.warnings.append(f"ping.exe produced no output for {host}")
+        result.no_output = True
         return result
 
     m = re.search(r'Sent = (\d+), Received = (\d+)', raw)
@@ -210,7 +211,7 @@ def _parse_ps_dns(host: str, servers: list[str], raw: str) -> list[DnsResult]:
             lines[parts[0]] = (int(parts[1]), parts[2].strip())
     results = []
     for s in servers:
-        r = DnsResult(host=host, server=None if s == "system" else s)
+        r = DnsResult(host=host, server=None if s == "system" else s, no_output=not raw.strip())
         if s not in lines:
             r.warnings.append(f"no result from PowerShell for {s}")
         else:

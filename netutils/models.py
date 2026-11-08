@@ -30,6 +30,7 @@ class Adapter:
 class AdaptersResult:
     adapters: list[Adapter] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    no_output: bool = False                 # the tool printed nothing (e.g. WSL interop failed)
 
 
 @dataclass
@@ -84,6 +85,7 @@ class PingResult:
     avg_ms: Optional[float] = None
     reachable: bool = False
     warnings: list[str] = field(default_factory=list)
+    no_output: bool = False                 # the tool printed nothing (e.g. WSL interop failed)
 
 
 @dataclass
@@ -131,6 +133,7 @@ class DnsResult:
     # WSL: Windows got no answer but Linux did, so the Windows firewall (a VPN's
     # DNS leak protection) drops it; the server itself is alive.
     blocked_on_windows: bool = False
+    no_output: bool = False                 # the tool printed nothing (e.g. WSL interop failed)
 
 
 @dataclass

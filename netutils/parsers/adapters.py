@@ -30,7 +30,7 @@ def get() -> AdaptersResult:
 
 def _parse_ipconfig(raw: str) -> AdaptersResult:
     """Parse Windows ipconfig /all output into a list of Adapters."""
-    result = AdaptersResult()
+    result = AdaptersResult(no_output=not raw.strip())
     current: Adapter | None = None
 
     for line in raw.splitlines():

@@ -11,7 +11,7 @@ do offline — so the offline-useful steps stay visible and uncluttered.
 """
 
 from typing import Optional
-from netutils.models import TraceResult, PmtuResult, Guidance
+from netutils.models import TraceResult, PmtuResult, PingResult, Guidance
 
 
 # ── Guidance functions ────────────────────────────────────────────────────────
@@ -187,6 +187,27 @@ def for_dns_failed() -> Guidance:
         blockers=[
             "Some ISPs intercept DNS queries — if custom DNS servers don't help, "
             "try DNS-over-HTTPS in your browser settings",
+        ],
+    )
+
+
+def for_windows_tools_silent(tool: str, linux: PingResult) -> Guidance:
+    """WSL: a Windows program printed nothing, so the Windows view of the network was
+    never seen. Usually interop failing under load, not the network."""
+    if linux.reachable:
+        seen = f"Linux reaches {linux.host}, so the connection itself is up."
+    else:
+        seen = (f"Linux can't reach {linux.host} either, so the network may be down too, "
+                "but the Windows side wasn't seen.")
+    return Guidance(
+        title="Windows tools didn't answer",
+        diagnosis=(f"{tool} printed nothing: WSL couldn't start or hear back from a Windows "
+                   f"program (interop), so this run can't judge the network. {seen}"),
+        steps=[
+            "Run netdiag again; interop failures usually pass within seconds",
+            "If the machine is busy (heavy test runs, builds), wait for it to settle: "
+            "interop calls time out when Windows is starved of CPU",
+            "If it keeps happening: run wsl --shutdown from Windows, then reopen WSL",
         ],
     )
 

@@ -36,6 +36,12 @@ def ping_host(host: str, count: int = 5) -> PingResult:
         return _parse_linux_ping(host, raw)
 
 
+def ping_from_linux(host: str, count: int = 3) -> PingResult:
+    """WSL: the same ping from the Linux side, which doesn't go through interop."""
+    raw = nix.run(["ping", "-c", str(count), "-W", "2", host], timeout=count * 3 + 2)
+    return _parse_linux_ping(host, raw)
+
+
 def _parse_windows_ping(host: str, raw: str) -> PingResult:
     """
     Parse Windows ping.exe output.

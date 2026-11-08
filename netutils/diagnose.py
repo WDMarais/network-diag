@@ -78,7 +78,20 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
             warnings=warnings,
         )
 
+    # A Windows tool that printed nothing (WSL interop failing, often under load) shows
+    # nothing about the network: say so, with a ping from Linux as the evidence, rather
+    # than reading the silence as a layer being down.
+    def _silent(result) -> bool:
+        return detect.PLATFORM == "wsl2" and result.no_output
+
+    def _tools_silent(tool, layer, **kwargs):
+        linux = checks.ping_from_linux("8.8.8.8")
+        return _report("interop", layer, steps.for_windows_tools_silent(tool, linux), **kwargs)
+
     # ── Layer 1: link / IP ──
+    if _silent(adapters_result):
+        return _tools_silent("ipconfig.exe", "link")
+
     if primary is None or not primary.connected:
         return _report("offline", "link", steps.for_no_adapter())
 
@@ -92,6 +105,8 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
     gw = checks.ping_host(primary.gateway, count=ping_count)
     warnings.extend(gw.warnings)
 
+    if _silent(gw):
+        return _tools_silent("ping.exe", "gateway")
     if not gw.reachable:
         return _report("offline", "gateway", steps.for_gateway_unreachable(),
                        gateway_ping=gw)
@@ -100,6 +115,8 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
     inet = checks.ping_host("8.8.8.8", count=ping_count)
     warnings.extend(inet.warnings)
 
+    if _silent(inet):
+        return _tools_silent("ping.exe", "internet", gateway_ping=gw)
     if not inet.reachable:
         trace = checks.trace_route("8.8.8.8")
         warnings.extend(trace.warnings)
@@ -117,6 +134,8 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
     dns_servers = [] if fast else checks.probe_dns_servers(
         "google.com", _dns_candidates(adapters_result))
 
+    if _silent(dns):
+        return _tools_silent("powershell.exe", "dns", gateway_ping=gw, internet_ping=inet)
     if not dns.resolved:
         return _report("offline", "dns", steps.for_dns_failed(),
                        gateway_ping=gw, internet_ping=inet, dns=dns,
@@ -240,13 +259,22 @@ def _render_networks(report: DiagnosticReport) -> None:
 def _render_connectivity(report: DiagnosticReport) -> None:
     print(d.bold("CONNECTIVITY"))
 
+    # When Windows tools didn't answer, the failing layer and those after it were not
+    # read: say that, not that they are down.
+    def failed(label: str, claim: str) -> None:
+        if report.status == "interop":
+            line = f"·  {label:<15} not read (Windows tools didn't answer)"
+            print(f"  {d.dim(line)}")
+        else:
+            print(f"  {d.err(f'{label:<15} {claim}')}")
+
     # IP
     primary = _primary_adapter(report.adapters)
     if primary and primary.ip:
         fn = d.warn if primary.is_apipa() else d.ok
         print(f"  {fn(f'IP address      {primary.ip}')}")
     else:
-        print(f"  {d.err('IP address      none')}")
+        failed("IP address", "none")
 
     # Gateway
     gw = report.gateway_ping
@@ -254,7 +282,7 @@ def _render_connectivity(report: DiagnosticReport) -> None:
         line = f"Gateway {gw.host}  {d.loss(gw.loss_pct)}  {d.latency(gw.avg_ms)}"
         print(f"  {d.warn(line) if gw.loss_pct > _GW_LOSS_WARN else d.ok(line)}")
     elif report.failure_layer in ("gateway", "link"):
-        print(f"  {d.err(f'Gateway         unreachable')}")
+        failed("Gateway", "unreachable")
 
     # Internet
     inet = report.internet_ping
@@ -262,7 +290,7 @@ def _render_connectivity(report: DiagnosticReport) -> None:
         line = f"Internet (8.8.8.8)  {d.loss(inet.loss_pct)}  {d.latency(inet.avg_ms)}"
         print(f"  {d.warn(line) if inet.loss_pct > _INET_LOSS_WARN else d.ok(line)}")
     elif report.failure_layer == "internet":
-        print(f"  {d.err('Internet (8.8.8.8)  unreachable')}")
+        failed("Internet", "(8.8.8.8)  unreachable")
 
     # Trace summary (only when it ran)
     if report.trace and report.trace.hops:
@@ -276,7 +304,7 @@ def _render_connectivity(report: DiagnosticReport) -> None:
     if dns and dns.resolved:
         print(f"  {d.ok(f'DNS             {dns.host} → {dns.address}  (system, {dns.elapsed_ms}ms)')}")
     elif report.failure_layer == "dns":
-        print(f"  {d.err(f'DNS             failed to resolve {report.dns.host}')}")
+        failed("DNS", f"failed to resolve {report.dns.host if report.dns else ''}")
     for s in report.dns_servers:
         if s.resolved:
             print(f"  {d.ok(f'  via {s.server:<15} {s.elapsed_ms}ms')}")
@@ -310,6 +338,7 @@ def _render_footer(report: DiagnosticReport) -> None:
         "connected": f"\033[92mCONNECTED\033[0m",
         "degraded":  f"\033[93mCONNECTED — degraded\033[0m",
         "offline":   f"\033[91mOFFLINE\033[0m",
+        "interop":   f"\033[93mWINDOWS TOOLS DIDN'T ANSWER\033[0m — network not judged",
     }.get(report.status, report.status)
 
     iface = report.wifi.iface

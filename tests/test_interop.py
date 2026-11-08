@@ -5,6 +5,8 @@ network being down. Only the subprocess boundary is faked (win.run / nix.run); t
 parsers and diagnose.run do the rest.
 """
 
+import contextlib
+import io
 import unittest
 from unittest import mock
 
@@ -12,7 +14,7 @@ from netutils import detect, diagnose
 from netutils.checks import _parse_ps_dns, _parse_windows_ping
 from netutils.parsers.adapters import _parse_ipconfig
 
-from tests.test_checks import WIN_PING_ALL_LOST, WIN_PING_OK
+from tests.test_checks import NIX_PING_ALL_LOST, NIX_PING_OK, WIN_PING_ALL_LOST, WIN_PING_OK
 from tests.test_parsers_adapters import IPCONFIG_FIXTURE
 
 PS_SYSTEM_OK = "system\t12\t142.250.1.1\n"
@@ -25,17 +27,19 @@ def _windows(outputs: dict[str, str]):
     return run
 
 
-def _diagnose(outputs: dict[str, str]):
+def _diagnose(outputs: dict[str, str], linux_ping: str = NIX_PING_OK, platform: str = "wsl2"):
     healthy = {"ipconfig.exe": IPCONFIG_FIXTURE, "ping.exe": WIN_PING_OK,
                "powershell.exe": PS_SYSTEM_OK}
-    with mock.patch.object(detect, "PLATFORM", "wsl2"), \
+    with mock.patch.object(detect, "PLATFORM", platform), \
          mock.patch.object(detect, "IS_WINDOWS_STACK", True), \
-         mock.patch("netutils.win.run", _windows({**healthy, **outputs})):
+         mock.patch("netutils.win.run", _windows({**healthy, **outputs})), \
+         mock.patch("netutils.nix.run", lambda cmd, timeout=15: linux_ping):
         return diagnose.run(skip_scan=True, fast=True)
 
 
-class TestTodaysVerdicts(unittest.TestCase):
-    """Characterization: what diagnose.run says today, before interop failures are told apart."""
+class TestVerdicts(unittest.TestCase):
+    """A Windows tool that printed nothing proves nothing about the network: on WSL the
+    verdict is "Windows tools didn't answer", cross-checked from Linux, never OFFLINE."""
 
     def test_healthy_tools_say_connected(self):
         r = _diagnose({})
@@ -45,17 +49,52 @@ class TestTodaysVerdicts(unittest.TestCase):
         r = _diagnose({"ping.exe": WIN_PING_ALL_LOST})
         self.assertEqual((r.status, r.failure_layer), ("offline", "gateway"))
 
-    def test_empty_ipconfig_reads_as_no_adapter(self):
+    def test_empty_ipconfig_is_interop_not_no_adapter(self):
         r = _diagnose({"ipconfig.exe": ""})
+        self.assertEqual((r.status, r.failure_layer), ("interop", "link"))
+        self.assertEqual(r.guidance.title, "Windows tools didn't answer")
+        self.assertIn("ipconfig.exe printed nothing", r.guidance.diagnosis)
+        self.assertIn("Linux reaches 8.8.8.8", r.guidance.diagnosis)
+
+    def test_empty_ping_is_interop_not_gateway_down(self):
+        r = _diagnose({"ping.exe": ""})
+        self.assertEqual((r.status, r.failure_layer), ("interop", "gateway"))
+        self.assertIn("ping.exe printed nothing", r.guidance.diagnosis)
+
+    def test_empty_powershell_is_interop_not_dns_down(self):
+        r = _diagnose({"powershell.exe": ""})
+        self.assertEqual((r.status, r.failure_layer), ("interop", "dns"))
+        self.assertIn("powershell.exe printed nothing", r.guidance.diagnosis)
+
+    def test_linux_offline_too_is_still_not_a_windows_verdict(self):
+        # Linux failing is evidence, so it is said; but the Windows view was never seen.
+        r = _diagnose({"ipconfig.exe": ""}, linux_ping=NIX_PING_ALL_LOST)
+        self.assertEqual(r.status, "interop")
+        self.assertIn("Linux can't reach 8.8.8.8 either", r.guidance.diagnosis)
+
+    def test_native_windows_keeps_todays_verdict(self):
+        # No interop there: an empty ipconfig is something else, and not this item.
+        r = _diagnose({"ipconfig.exe": ""}, platform="windows")
         self.assertEqual((r.status, r.failure_layer), ("offline", "link"))
 
-    def test_empty_ping_reads_as_gateway_down(self):
+    def test_footer_names_the_status(self):
         r = _diagnose({"ping.exe": ""})
-        self.assertEqual((r.status, r.failure_layer), ("offline", "gateway"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            diagnose._render_footer(r)
+        self.assertIn("WINDOWS TOOLS DIDN'T ANSWER", out.getvalue())
+        self.assertNotIn("OFFLINE", out.getvalue())
 
-    def test_empty_powershell_reads_as_dns_down(self):
-        r = _diagnose({"powershell.exe": ""})
-        self.assertEqual((r.status, r.failure_layer), ("offline", "dns"))
+    def test_connectivity_claims_nothing_about_layers_not_read(self):
+        for tool, layer in (("ipconfig.exe", "link"), ("ping.exe", "gateway"),
+                            ("powershell.exe", "dns")):
+            with self.subTest(layer=layer):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    diagnose._render_connectivity(_diagnose({tool: ""}))
+                for claim in ("unreachable", "none", "failed to resolve"):
+                    self.assertNotIn(claim, out.getvalue())
+                self.assertIn("not read", out.getvalue())
 
 
 class TestEmptyOutputIsMarked(unittest.TestCase):

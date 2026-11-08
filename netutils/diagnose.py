@@ -12,6 +12,7 @@ so there is no point running DNS checks when the gateway is unreachable.
 """
 
 import dataclasses
+import os
 from datetime import datetime
 from typing import Optional
 
@@ -46,6 +47,9 @@ def run(skip_scan: bool = False, fast: bool = False) -> DiagnosticReport:
     ping_count = 4 if fast else 6
     timestamp  = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     warnings   = []
+    busy = _busy_note()
+    if busy:
+        warnings.append(busy)
 
     # ── Gather passive data ──
     adapters_result = adapters_parser.get()
@@ -371,6 +375,18 @@ def _render_footer(report: DiagnosticReport) -> None:
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 _PUBLIC_RESOLVERS = ("1.1.1.1", "8.8.8.8")
+
+
+def _busy_note() -> Optional[str]:
+    """Load above the core count starves Windows too (WSL shares the CPUs), so every
+    timing below runs slow and interop calls can fail."""
+    try:
+        load = os.getloadavg()[0]
+    except OSError:
+        return None
+    cores = os.cpu_count() or 1
+    return f"machine busy (load {load:.1f} on {cores} cores): timings may be inflated" \
+        if load > cores else None
 
 
 def _dns_candidates(adapters_result: AdaptersResult) -> list[str]:

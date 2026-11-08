@@ -173,5 +173,21 @@ class TestCollector(unittest.TestCase):
         self.assertNotIn("DOWN", line)
 
 
+class TestBusyMachine(unittest.TestCase):
+    """Load above the core count starves Windows too, so timings (and interop) suffer."""
+
+    def _notes(self, load: float, cores: int = 12) -> list[str]:
+        with mock.patch("os.getloadavg", lambda: (load, 0.0, 0.0)), \
+             mock.patch("os.cpu_count", lambda: cores):
+            return _diagnose({}).warnings
+
+    def test_busy_machine_is_noted(self):
+        self.assertIn("machine busy (load 24.5 on 12 cores): timings may be inflated",
+                      self._notes(24.5))
+
+    def test_normal_load_says_nothing(self):
+        self.assertFalse([n for n in self._notes(6.0) if "busy" in n])
+
+
 if __name__ == "__main__":
     unittest.main()

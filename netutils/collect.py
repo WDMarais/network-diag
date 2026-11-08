@@ -121,7 +121,8 @@ def take_sample(location: Optional[str] = None) -> Sample:
 
         for f in pings:
             p = f.result()
-            sample.probes.append(Probe("ping", p.host, p.reachable, p.avg_ms, p.loss_pct))
+            sample.probes.append(Probe("ping", p.host, p.reachable, p.avg_ms, p.loss_pct,
+                                       extra=_unread(p.no_output)))
         sample.probes.append(_dns_probe(system.result(), "system"))
         for r in servers.result():
             sample.probes.append(_dns_probe(r, r.server))
@@ -134,10 +135,17 @@ def vpn_active(adapters: AdaptersResult) -> bool:
     return any(a.connected and any(v in a.name for v in _VPN_NAMES) for a in adapters.adapters)
 
 
+def _unread(no_output: bool) -> dict:
+    """WSL: a Windows tool that printed nothing (interop failed) measured nothing, so
+    the probe is marked and the judge leaves it out instead of reading it as down."""
+    return {"no_output": True} if no_output and detect.PLATFORM == "wsl2" else {}
+
+
 def _dns_probe(r, target: str) -> Probe:
     extra = {"answer": r.address} if r.address else {}
     if r.blocked_on_windows:
         extra["blocked_on_windows"] = True
+    extra.update(_unread(r.no_output))
     return Probe("dns", target, r.resolved, r.elapsed_ms, extra=extra)
 
 
@@ -158,7 +166,9 @@ def check_http(url: str) -> Probe:
         cmd_linux=["curl", "-s", "-o", "/dev/null", "--max-time", "10", "-w", _CURL_FORMAT, url],
         timeout=15,
     )
-    return _parse_curl_timing(url, raw)
+    probe = _parse_curl_timing(url, raw)
+    probe.extra.update(_unread(not raw.strip()))
+    return probe
 
 
 def _parse_curl_timing(url: str, raw: str) -> Probe:
@@ -227,7 +237,10 @@ def summary_line(sample: Sample) -> str:
     local = datetime.fromisoformat(sample.ts).astimezone().strftime("%H:%M:%S")
     parts = [local, sample.location or "?", "VPN" if sample.vpn else "direct"]
     for p in sample.probes:
-        if p.kind == "ping":
+        if p.extra.get("no_output"):
+            if p.kind != "dns" or p.target == "system":
+                parts.append(f"{p.target if p.kind == 'ping' else p.kind} not read")
+        elif p.kind == "ping":
             parts.append(f"{p.target} {p.loss_pct or 0:.0f}%/{p.ms or 0:.0f}ms" if p.ok else f"{p.target} DOWN")
         elif p.kind == "dns" and (p.target == "system" or not p.ok):
             parts.append(f"dns:{p.target} {p.ms}ms" if p.ok else f"dns:{p.target} FAIL")

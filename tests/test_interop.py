@@ -12,12 +12,15 @@ from unittest import mock
 
 from netutils import detect, diagnose
 from netutils.checks import _parse_ps_dns, _parse_windows_ping
+from netutils.classify import NA, OK, judge
+from netutils.collect import summary_line, take_sample
 from netutils.parsers.adapters import _parse_ipconfig
 
 from tests.test_checks import NIX_PING_ALL_LOST, NIX_PING_OK, WIN_PING_ALL_LOST, WIN_PING_OK
 from tests.test_parsers_adapters import IPCONFIG_FIXTURE
 
 PS_SYSTEM_OK = "system\t12\t142.250.1.1\n"
+CURL_OK = "code=200 dns=0.012 connect=0.030 tls=0.080 ttfb=0.150 total=0.200"
 
 
 def _windows(outputs: dict[str, str]):
@@ -117,6 +120,57 @@ class TestEmptyOutputIsMarked(unittest.TestCase):
         # One line missing is that query timing out, not interop failing.
         rs = _parse_ps_dns("google.com", ["system", "1.1.1.1"], PS_SYSTEM_OK)
         self.assertEqual([r.no_output for r in rs], [False, False])
+
+
+def _sample(outputs: dict[str, str]):
+    healthy = {"ipconfig.exe": IPCONFIG_FIXTURE, "ping.exe": WIN_PING_OK,
+               "powershell.exe": PS_SYSTEM_OK, "curl.exe": CURL_OK}
+    with mock.patch.object(detect, "PLATFORM", "wsl2"), \
+         mock.patch.object(detect, "IS_WINDOWS_STACK", True), \
+         mock.patch("netutils.win.run", _windows({**healthy, **outputs})), \
+         mock.patch("netutils.nix.run", lambda cmd, timeout=15: ""):
+        return take_sample()
+
+
+def _judge(sample):
+    probes = [{"kind": p.kind, "target": p.target, "ok": p.ok, "ms": p.ms,
+               "loss_pct": p.loss_pct, "extra": p.extra} for p in sample.probes]
+    return judge(1, sample.ts, "m", sample.vpn, sample.iface, sample.gateway, probes)
+
+
+class TestCollector(unittest.TestCase):
+    """The collector stores a silent Windows tool as not read, and the judge leaves that
+    layer na with no blame: no incident from interop failing."""
+
+    def test_healthy_sample_is_all_ok(self):
+        j = _judge(_sample({}))
+        self.assertEqual(set(j.layers.values()), {OK})
+
+    def test_silent_ping_is_stored_as_not_read(self):
+        pings = [p for p in _sample({"ping.exe": ""}).probes if p.kind == "ping"]
+        self.assertTrue(pings and all(p.extra.get("no_output") for p in pings))
+
+    def test_silent_ping_blames_nothing(self):
+        # HTTPS still answered, so the internet is judged OK from it alone.
+        j = _judge(_sample({"ping.exe": ""}))
+        self.assertEqual(j.layers["router"], NA)
+        self.assertEqual(j.detail["router"], "not read (Windows tools didn't answer)")
+        self.assertIsNone(j.blame)
+
+    def test_every_windows_tool_silent_blames_nothing(self):
+        j = _judge(_sample({"ping.exe": "", "powershell.exe": "", "curl.exe": ""}))
+        self.assertEqual(set(j.layers.values()), {NA})
+        self.assertIsNone(j.blame)
+        self.assertEqual(j.detail["dns"], "not read (Windows tools didn't answer)")
+
+    def test_a_real_failure_still_blames(self):
+        j = _judge(_sample({"ping.exe": WIN_PING_ALL_LOST, "curl.exe": ""}))
+        self.assertEqual(j.blame, "router")
+
+    def test_summary_line_says_not_read(self):
+        line = summary_line(_sample({"ping.exe": ""}))
+        self.assertIn("not read", line)
+        self.assertNotIn("DOWN", line)
 
 
 if __name__ == "__main__":

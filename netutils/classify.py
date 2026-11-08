@@ -68,9 +68,14 @@ def _worst(*statuses: str) -> str:
 
 def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str],
           gateway: Optional[str], probes: list[dict], location: Optional[str] = None) -> Judged:
-    """probes: dicts with kind, target, ok, ms, loss_pct (as stored)."""
+    """probes: dicts with kind, target, ok, ms, loss_pct (as stored).
+
+    A probe marked no_output (a Windows tool that printed nothing: WSL interop failed)
+    measured nothing, so it is left out; a layer with only such probes stays na."""
     layers = dict.fromkeys(LAYERS, NA)
     detail = {}
+    unread = [p for p in probes if p.get("extra", {}).get("no_output")]
+    probes = [p for p in probes if p not in unread]
 
     pings = [p for p in probes if p["kind"] == "ping"]
     gw    = next((p for p in pings if p["target"] == gateway), None)
@@ -122,7 +127,21 @@ def judge(sample_id: int, ts: str, machine: str, vpn: bool, iface: Optional[str]
             layers["https"] = WARN if http["ms"] > _HTTPS_WARN else OK
             detail["https"] = f"{http['ms']:.0f}ms"
 
+    for p in unread:
+        layer = _layer_of(p, gateway)
+        if layer and layers[layer] == NA:
+            detail[layer] = "not read (Windows tools didn't answer)"
+
     return Judged(sample_id, ts, machine, vpn, iface, layers, _blame(layers, vpn), detail, location)
+
+
+def _layer_of(probe: dict, gateway: Optional[str]) -> Optional[str]:
+    """The layer a probe would have been judged under (None: it informs no layer alone)."""
+    if probe["kind"] == "ping":
+        return "router" if probe["target"] == gateway else "internet"
+    if probe["kind"] == "dns":
+        return "dns" if probe["target"] == "system" else None
+    return "https" if probe["kind"] == "http" else None
 
 
 def _blame(layers: dict, vpn: bool) -> Optional[str]:

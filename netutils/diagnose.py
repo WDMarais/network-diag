@@ -281,7 +281,8 @@ def _render_connectivity(report: DiagnosticReport) -> None:
         if s.resolved:
             print(f"  {d.ok(f'  via {s.server:<15} {s.elapsed_ms}ms')}")
         else:
-            print(f"  {d.warn(f'  via {s.server:<15} no answer ({s.elapsed_ms}ms)')}")
+            took = f" ({s.elapsed_ms}ms)" if s.elapsed_ms is not None else ""
+            print(f"  {d.warn(f'  via {s.server:<15} no answer{took}')}")
 
     # Path MTU
     pmtu = report.pmtu

@@ -110,14 +110,10 @@ def check_dns_system(host: str = "google.com") -> DnsResult:
     stack Resolve-DnsName goes through the Windows DNS client; on Linux
     getent goes through nsswitch/systemd-resolved.
     """
+    if detect.IS_WINDOWS_STACK:
+        return _resolve_in_powershell(host, ["system"])[0]
     start = time.monotonic()
-    raw = detect.run(
-        cmd_windows=["powershell.exe", "-NoProfile", "-Command",
-                     f"(Resolve-DnsName {host} -Type A -DnsOnly -ErrorAction Stop"
-                     " | Where-Object IPAddress | Select-Object -First 1).IPAddress"],
-        cmd_linux=["getent", "ahostsv4", host],
-        timeout=8,
-    )
+    raw = detect.run(cmd_windows=[], cmd_linux=["getent", "ahostsv4", host], timeout=8)
     result = _parse_first_ipv4(host, raw)
     result.elapsed_ms = int((time.monotonic() - start) * 1000)
     return result
@@ -141,8 +137,67 @@ def probe_dns_servers(host: str, servers: list[str]) -> list[DnsResult]:
     """Query every server in parallel; results come back in the order given."""
     if not servers:
         return []
+    if detect.IS_WINDOWS_STACK:
+        return _resolve_in_powershell(host, servers)
     with ThreadPoolExecutor(max_workers=len(servers)) as pool:
         return list(pool.map(lambda s: check_dns_server(host, s), servers))
+
+
+# One powershell.exe start-up (seconds under load) covers every query; each query is
+# timed inside PowerShell, so the figures are the resolver's, not the start-up's.
+_PS_DNS_CAP = 25
+_SAFE_NAME = re.compile(r"^[\w.:-]+$")
+
+
+def _resolve_in_powershell(host: str, servers: list[str]) -> list[DnsResult]:
+    """Resolve host via each server ('system' = the Windows DNS client) in one
+    PowerShell call, the queries running in parallel in a runspace pool."""
+    raw = detect.run(cmd_windows=["powershell.exe", "-NoProfile", "-Command",
+                                  _ps_dns_script(host, servers)],
+                     cmd_linux=[], timeout=_PS_DNS_CAP)
+    return _parse_ps_dns(host, servers, raw)
+
+
+def _ps_dns_script(host: str, servers: list[str]) -> str:
+    """The one-line script; names are checked, since they are spliced into it."""
+    for name in [host, *servers]:
+        if not _SAFE_NAME.match(name):
+            raise ValueError(f"not a host name or address: {name!r}")
+    quoted = ",".join(f"'{s}'" for s in servers)
+    return (
+        "$q={param($h,$s) Import-Module DnsClient; $sw=[Diagnostics.Stopwatch]::StartNew(); "
+        "if($s -eq 'system'){$r=Resolve-DnsName $h -Type A -DnsOnly -ErrorAction SilentlyContinue}"
+        "else{$r=Resolve-DnsName $h -Type A -DnsOnly -Server $s -QuickTimeout -ErrorAction SilentlyContinue}; "
+        "$a=($r|Where-Object IPAddress|Select-Object -First 1).IPAddress; "
+        "\"{0}`t{1}`t{2}\" -f $s,$sw.ElapsedMilliseconds,$a}; "
+        f"$p=[runspacefactory]::CreateRunspacePool(1,{len(servers)}); $p.Open(); "
+        f"$j=@(foreach($s in @({quoted})){{$ps=[powershell]::Create(); $ps.RunspacePool=$p; "
+        f"[void]$ps.AddScript($q).AddArgument('{host}').AddArgument($s); ,@($ps,$ps.BeginInvoke())}}); "
+        "foreach($x in $j){$x[0].EndInvoke($x[1])}"
+    )
+
+
+def _parse_ps_dns(host: str, servers: list[str], raw: str) -> list[DnsResult]:
+    """One `server<TAB>ms<TAB>address` line per server, back in the order asked.
+    A server with no line (PowerShell timed out or failed) has no time at all."""
+    lines: dict[str, tuple[int, str]] = {}
+    for line in raw.splitlines():
+        parts = line.rstrip("\r").split("\t")
+        if len(parts) == 3 and parts[1].isdigit():
+            lines[parts[0]] = (int(parts[1]), parts[2].strip())
+    results = []
+    for s in servers:
+        r = DnsResult(host=host, server=None if s == "system" else s)
+        if s not in lines:
+            r.warnings.append(f"no result from PowerShell for {s}")
+        else:
+            r.elapsed_ms, address = lines[s]
+            if address:
+                r.resolved, r.address = True, address
+            else:
+                r.warnings.append(f"could not resolve {host}")
+        results.append(r)
+    return results
 
 
 def _parse_first_ipv4(host: str, raw: str) -> DnsResult:

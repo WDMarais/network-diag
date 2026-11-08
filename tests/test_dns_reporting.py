@@ -6,6 +6,7 @@ import re
 import unittest
 
 from netutils import classify
+from netutils.checks import _parse_ps_dns, _ps_dns_script
 from netutils.diagnose import _render_connectivity
 from netutils.models import (
     Adapter, AdaptersResult, DiagnosticReport, DnsResult, PingResult, WifiIfaceResult,
@@ -60,6 +61,38 @@ class TestCollectorDnsDetail(unittest.TestCase):
                            _probes(("103.86.96.100", True), ("1.1.1.1", False), ("8.8.8.8", False)))
         self.assertEqual(j.layers["dns"], classify.OK)
         self.assertEqual(j.detail["dns"], "150ms; no answer from 1.1.1.1, 8.8.8.8")
+
+
+class TestWindowsDnsTiming(unittest.TestCase):
+    """On the Windows stack the timer runs inside PowerShell: one line per server,
+    `server<TAB>ms<TAB>address`, the address empty when nothing answered."""
+
+    def test_lines_become_results_in_the_order_asked(self):
+        raw = "1.1.1.1\t7026\t\r\n103.86.96.100\t12\t192.0.0.88\r\n"
+        rs = _parse_ps_dns("google.com", ["103.86.96.100", "1.1.1.1"], raw)
+        self.assertEqual([(r.server, r.resolved, r.address, r.elapsed_ms) for r in rs], [
+            ("103.86.96.100", True, "192.0.0.88", 12),
+            ("1.1.1.1", False, None, 7026),
+        ])
+
+    def test_system_line_has_no_server(self):
+        [r] = _parse_ps_dns("google.com", ["system"], "system\t14\t142.251.47.14\n")
+        self.assertEqual((r.server, r.resolved, r.elapsed_ms), (None, True, 14))
+
+    def test_missing_line_is_unanswered_with_no_time(self):
+        [r] = _parse_ps_dns("google.com", ["8.8.8.8"], "")
+        self.assertEqual((r.server, r.resolved, r.elapsed_ms), ("8.8.8.8", False, None))
+        self.assertTrue(r.warnings)
+
+    def test_script_queries_every_server_in_parallel(self):
+        script = _ps_dns_script("google.com", ["system", "1.1.1.1"])
+        self.assertIn("RunspacePool", script)
+        self.assertIn("'system','1.1.1.1'", script)
+        self.assertNotIn("\n", script)
+
+    def test_script_refuses_odd_names(self):
+        with self.assertRaises(ValueError):
+            _ps_dns_script("google.com'; rm", ["1.1.1.1"])
 
 
 if __name__ == "__main__":
